@@ -71,8 +71,7 @@ internal sealed partial class ScenePromptContext(PromptEngine engine, SceneDraft
         {
             ["ln2010"] = Shared("hand-drawn anime illustration look, like a 2010s light novel illustration. Clean thin lineart with slight line-weight variation, soft two-tone cel shading and a matte rendering finish. Avoid hyper-detailed textures and 3D-like rendering."),
             ["tvanime"] = Shared("modern TV-anime cel shading: crisp lineart, flat color fills with a single shadow tone, and a matte rendering finish."),
-            ["chibi"] = new("chibi-inspired illustration style with simple rounded shapes and thick, soft lineart.",
-                "chibi (super-deformed) style for {{subjects}}: an oversized head and a small rounded body per figure, simple shapes and thick soft lineart."),
+            ["chibi"] = Shared("chibi-inspired anime rendering with simplified detail, rounded shapes and thick, soft lineart."),
             ["keyvisual"] = Shared("a polished anime key-visual rendering with detailed shading and glossy highlight rendering")
         },
         ["palette"] = new()

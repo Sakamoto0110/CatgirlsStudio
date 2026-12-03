@@ -28,12 +28,13 @@ original and all stored characters.
 
 ## Catalog and Explorer handoff
 
-The build embeds the three cumulative catalogs from
-`d540ab7061a00577d87d823a8fb120ad19eaa4e9` and the shared `scene25.json`
-authored by 2.5-A. The scene catalog reference is
-`sha256:0e8faedfe1d6f5a5ac3aba7440940c8c35e4b55cb320d720a81d0a4e12cc8bcf`.
-It covers all four files. Studio and Explorer exchange the scene document
-with that reference. Explorer owns the instance projection and CSP.
+The build embeds the cumulative catalog derived from
+`d540ab7061a00577d87d823a8fb120ad19eaa4e9` and the shared scene definitions
+from 2.5-A. The 2.5.1-B update adds Body Morphology to individual characters.
+The new scene catalog reference covers all four files. The
+[Body Morphology contract](scene-2.5.1-body-morphology.md) records the
+current reference, the compatible previous reference, and the fields for
+the next Explorer sync. Explorer owns the instance projection and CSP.
 
 The 2.5 compositor adapts canonical catalog text to the active character
 count. Subject-aware controls default to the active cast and can target the

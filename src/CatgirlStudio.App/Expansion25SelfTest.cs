@@ -3,7 +3,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using CatgirlStudio.App.Studio;
+using CatgirlStudio.App.Views;
 using CatgirlStudio.Core;
 
 namespace CatgirlStudio.App;
@@ -52,6 +54,38 @@ internal static class Expansion25SelfTest
         Check("ui-02 stored activation order and attributes", scene.Draft.ActiveCharacterIds.SequenceEqual(ids) &&
             scene.Draft.Characters[ids[1]].Alias == "Mira");
 
+        ComboBox Axis(string field) => Walk<CharacterSheet>(scene).Select(sheet => sheet.ComboFor(field)).OfType<ComboBox>().Single();
+        void ChooseAxis(string field, string option)
+        {
+            var combo = Axis(field);
+            combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().Single(item => item.Tag is OptionDef choice && choice.Id == option);
+        }
+        void EditParticipant(int index) => Walk<ComboBox>(scene).Single(picker => picker.Name == "EditingParticipant").SelectedIndex = index;
+        Check("morphology section offers eleven unset axes", Walk<TextBlock>(scene).Any(label => label.Text == "BODY MORPHOLOGY") &&
+            BodyMorphology.Fields.All(key => Axis(key).SelectedItem is ComboBoxItem { Tag: OptionDef { Id: "notset" } }) &&
+            !scene.Composition.Text.Contains("Body morphology:", StringComparison.Ordinal));
+        EditParticipant(0);
+        ChooseAxis("bustSize", "small");
+        ChooseAxis("hipWidth", "wide");
+        ChooseAxis("thighThickness", "thick");
+        var hipField = Walk<SingleField>(scene).Single(field => field.Key == "hipWidth");
+        var morphologyLock = Walk<ToggleButton>(hipField).Single(button => button.ToolTip is string tip && tip.StartsWith("Travar:", StringComparison.Ordinal));
+        morphologyLock.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Check("morphology lock disables the actual axis dice", SceneSelections.IsLocked(scene.Draft.Characters[ids[0]].Locks, "hipWidth") &&
+            Walk<Button>(hipField).Any(button => !button.IsEnabled && button.ToolTip is string tip && tip.StartsWith("Sortear ", StringComparison.Ordinal)));
+        EditParticipant(1);
+        ChooseAxis("bustSize", "large");
+        ChooseAxis("hipWidth", "narrow");
+        ChooseAxis("gluteSize", "medium");
+        ChooseAxis("gluteSize", "notset");
+        var actorBlocks = scene.Composition.Text.Split("\n\n").Where(block => block.StartsWith("Participant ", StringComparison.Ordinal)).ToArray();
+        Check("independent morphology pickers and clearing feed the preview",
+            actorBlocks[0].Contains("Small bust volume. Wide hip span. Large thigh circumference.", StringComparison.Ordinal) &&
+            actorBlocks[1].Contains("Large bust volume. Narrow hip span.", StringComparison.Ordinal) &&
+            !actorBlocks[1].Contains("gluteal volume", StringComparison.OrdinalIgnoreCase) &&
+            !actorBlocks[1].Contains("thigh circumference", StringComparison.OrdinalIgnoreCase));
+        EditParticipant(0);
+
         void Choose(string name, string value)
         {
             var picker = Walk<ComboBox>(scene).Single(control => control.Name == name);
@@ -94,6 +128,7 @@ internal static class Expansion25SelfTest
         scene.Enqueue();
         var waiting = scene.Queue.Jobs.Single();
         var serialized = waiting.Scene!.Document;
+        ChooseAxis("bustSize", "medium");
         Count(0);
         Check("ui-19 queued snapshot is immutable", SceneDraft.Parse(serialized).ActiveCharacterIds.SequenceEqual(ids) &&
             !scene.Composition.Text.Contains("Participant") && waiting.Scene.Document == serialized);
@@ -109,6 +144,11 @@ internal static class Expansion25SelfTest
             saved.Meta["sceneDraft"]?["activeCharacterIds"]?.AsArray().Count == 2 &&
             saved.Prompt.Contains(landscape, StringComparison.Ordinal) && saved.Prompt.Contains(lighting, StringComparison.Ordinal) &&
             saved.Prompt.Contains(palette, StringComparison.Ordinal));
+        Check("fake batch preserves queued morphology and per-actor metadata", saved is not null &&
+            saved.Prompt.Contains("Small bust volume. Wide hip span. Large thigh circumference.", StringComparison.Ordinal) &&
+            !saved.Prompt.Contains("Medium bust volume.", StringComparison.Ordinal) &&
+            saved.Meta["sceneDraft"]?["characters"]?[ids[0]]?["attributes"]?["bustSize"]?.GetValue<string>() == "small" &&
+            saved.Meta["sceneDraft"]?["characters"]?[ids[1]]?["attributes"]?["bustSize"]?.GetValue<string>() == "large");
 
         Count(2);
         var reference = main.Studio.Gen.Store.Recent(10).First();
@@ -151,6 +191,10 @@ internal static class Expansion25SelfTest
         Check("ui-22 favorite includes suspended actors, locks and references", loaded.Characters.Count == 3 &&
             loaded.Characters[ids[1]].Locks.Contains("attributes.hairColor") &&
             loaded.Characters[ids[0]].References?.GetArrayLength() == 1);
+        Check("morphology favorite reload keeps both actors and the axis lock",
+            loaded.Characters[ids[0]].Attributes["bustSize"].GetString() == "medium" &&
+            loaded.Characters[ids[1]].Attributes["bustSize"].GetString() == "large" &&
+            SceneSelections.IsLocked(loaded.Characters[ids[0]].Locks, "hipWidth"));
         scene.Close();
     }
 }

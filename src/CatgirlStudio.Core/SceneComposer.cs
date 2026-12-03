@@ -28,7 +28,7 @@ public sealed class SceneComposer(SceneSelections selections, SceneCatalog catal
         public bool Conflicted { get; set; }
     }
     const string ActorTemplate =
-        "{{character}} {{figure}} {{theme}} {{outfitSentence}} {{hairAccessory}} {{accessory}}\n" +
+        "{{character}} {{theme}} {{outfitSentence}} {{hairAccessory}} {{accessory}}\n" +
         "{{outfitModesty}}";
 
     public SceneSelections Selections => selections;
@@ -42,9 +42,17 @@ public sealed class SceneComposer(SceneSelections selections, SceneCatalog catal
         return draft;
     }
 
+    public SceneDraft UpgradeDraft(SceneDraft draft)
+    {
+        if (draft.CatalogRef != SceneCatalog.PreviousCatalogRef || draft.CatalogRef == catalogRef) return draft;
+        var upgraded = draft.Clone();
+        upgraded.CatalogRef = catalogRef;
+        return upgraded;
+    }
+
     public SceneComposition Build(SceneDraft draft)
     {
-        var json = draft.Serialize();
+        var json = UpgradeDraft(draft).Serialize();
         draft = SceneDraft.Parse(json);
         var issues = draft.ValidateIdentity().Select(detail => new SceneIssue(SceneIssueKind.Invalid, "scene", detail)).ToList();
         if (draft.CatalogRef != catalogRef)
@@ -87,7 +95,8 @@ public sealed class SceneComposer(SceneSelections selections, SceneCatalog catal
         var effectiveActions = actions.Where(action => !action.Conflicted).ToDictionary(action => action.Owner);
         var effectiveRelations = relations.Where(relation => !relation.Conflicted).ToDictionary(relation => relation.Owner);
 
-        if (active.Count == 1 && draft.Legacy?.Compatibility == true)
+        if (active.Count == 1 && draft.Legacy?.Compatibility == true &&
+            !BodyMorphology.HasSceneOnlySelection(selections.Engine.Catalog, characters[active[0]]))
         {
             var built = selections.Engine.Build(characters[active[0]]);
             blocks.Add(built.Text);
@@ -115,7 +124,8 @@ public sealed class SceneComposer(SceneSelections selections, SceneCatalog catal
                 var expression = SceneActorContext.Expression(engine, selection, pose, id, issues);
                 var gaze = SceneActorContext.Gaze(engine, selection, pose, id, issues);
                 var mood = SceneActorContext.Vibe(engine, selection);
-                var lines = new[] { index[id], body, ActorLine("Pose", posture), ActorLine("Expression", expression),
+                var morphology = BodyMorphology.Describe(engine, selection);
+                var lines = new[] { index[id], body, ActorLine("Body morphology", morphology), ActorLine("Pose", posture), ActorLine("Expression", expression),
                     ActorLine("Gaze", gaze), ActorLine("Mood", mood) };
                 blocks.Add(string.Join("\n", lines.Where(line => line.Length != 0)));
                 if (effectiveActions.TryGetValue(id, out var action)) blocks.Add("Action: " + action.Text);

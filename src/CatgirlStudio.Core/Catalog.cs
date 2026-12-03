@@ -42,6 +42,8 @@ public sealed class VarDef
     /// <summary>Part of who the character is ("identity": true): species, face, hair and body.
     /// An NPC keeps these the same in every image.</summary>
     public bool Identity { get; init; }
+    /// <summary>An option axis available to scoped scene characters.</summary>
+    public bool SceneOnly { get; init; }
 
     public OptionDef? Find(string? id) => id is null ? null : Options.FirstOrDefault(o => o.Id == id);
 }
@@ -69,7 +71,8 @@ public sealed class Catalog
     public required IReadOnlyList<Prefab> Prefabs { get; init; }
 
     /// <summary>The variables that make up who the character is, in catalog order.</summary>
-    public IEnumerable<VarDef> IdentityVars => Vars.Values.Where(v => v.Identity);
+    public IEnumerable<VarDef> IdentityVars => Vars.Values.Where(v => v.Identity && !v.SceneOnly);
+    public IEnumerable<VarDef> SceneIdentityVars => Vars.Values.Where(v => v.Identity);
 
     public static Catalog Load(string catalogJson, string prefabsJson)
     {
@@ -106,7 +109,8 @@ public sealed class Catalog
                 Options = options,
                 IsColor = !multi && ((optEl.ValueKind == JsonValueKind.String && optEl.GetString() == "colors")
                     || (d.TryGetProperty("picker", out var pk) && pk.ValueKind == JsonValueKind.True)),
-                Identity = d.TryGetProperty("identity", out var id) && id.ValueKind == JsonValueKind.True
+                Identity = d.TryGetProperty("identity", out var id) && id.ValueKind == JsonValueKind.True,
+                SceneOnly = d.TryGetProperty("sceneOnly", out var so) && so.ValueKind == JsonValueKind.True
             };
         }
 

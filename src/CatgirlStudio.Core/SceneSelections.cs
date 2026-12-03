@@ -169,8 +169,10 @@ public sealed class SceneSelections(PromptEngine engine)
         var copied = new List<string>();
         foreach (var key in fields.Distinct())
         {
-            if (!engine.Catalog.IdentityVars.Any(v => v.Key == key) || IsLocked(target.Locks, key) ||
-                !selected.Values.TryGetValue(key, out var value)) continue;
+            if (!engine.Catalog.Vars.TryGetValue(key, out var field) || !field.Identity || IsLocked(target.Locks, key))
+                continue;
+            var value = selected.Values.GetValueOrDefault(key) ?? (field.SceneOnly ? field.Default : null);
+            if (value is null) continue;
             target.Attributes[key] = JsonSerializer.SerializeToElement(value);
             if (selected.Custom.TryGetValue(key, out var text)) target.Custom[key] = text;
             else target.Custom.Remove(key);
@@ -190,7 +192,7 @@ public sealed class SceneSelections(PromptEngine engine)
         var locks = characterId is null ? draft.Scene.Locks : draft.Characters[characterId].Locks;
         foreach (var (name, value) in prefab.Defaults)
             if (IsGlobal(name) == (characterId is null) && !IsLocked(locks, name) &&
-                !engine.Catalog.IdentityVars.Any(v => v.Key == name) &&
+                engine.Catalog.Vars.GetValueOrDefault(name)?.Identity != true &&
                 !(name == OutfitEngine.Var && locks.Overlaps(["outfit.mode", "outfit.full"])))
                 engine.ApplyDefault(name, value, selection);
         if (characterId is null) CaptureScene(draft, selection, before);

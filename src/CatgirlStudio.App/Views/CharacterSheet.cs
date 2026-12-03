@@ -27,6 +27,7 @@ internal sealed class CharacterSheet : UserControl
     readonly Workbench wb;
     readonly Predicate<string> include;
     readonly Func<IReadOnlySet<string>> reachable;
+    readonly bool sceneCharacter;
     readonly StackPanel left = new(), right = new();
     readonly ScrollViewer leftScroll, rightScroll;
     readonly ColumnDefinition gap = new() { Width = new GridLength(0) }, rightColumn = new() { Width = new GridLength(0) };
@@ -42,11 +43,12 @@ internal sealed class CharacterSheet : UserControl
     internal ComboBox? ComboFor(string key) => rows.OfType<SingleField>().FirstOrDefault(f => f.Key == key)?.Combo;
 
     public CharacterSheet(Workbench wb, string title = "Personagem e cena",
-        Predicate<string>? include = null, Func<IReadOnlySet<string>>? reachable = null)
+        Predicate<string>? include = null, Func<IReadOnlySet<string>>? reachable = null, bool sceneCharacter = false)
     {
         this.wb = wb;
         this.include = include ?? (_ => true);
         this.reachable = reachable ?? (() => wb.Result.Used);
+        this.sceneCharacter = sceneCharacter;
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = false };
         head.Children.Add(Ui.Text(title, "H2"));
         var hint = Ui.Text("sorteia ou trava cada campo pelos botões à direita", "Small", new Thickness(12, 4, 0, 0));
@@ -84,7 +86,11 @@ internal sealed class CharacterSheet : UserControl
         var desired = new List<string>();
         foreach (var group in wb.Catalog.Groups)
         {
-            var names = wb.Catalog.Vars.Values.Where(v => v.Group == group && used.Contains(v.Key) && include(v.Key)).Select(v => v.Key).ToList();
+            var names = wb.Catalog.Vars.Values
+                .Where(field => include(field.Key) && (sceneCharacter && BodyMorphology.IsField(field.Key)
+                    ? group == BodyMorphology.Group
+                    : !field.SceneOnly && field.Group == group && used.Contains(field.Key)))
+                .Select(field => field.Key).ToList();
             if (group == "Roupa" && used.Contains(OutfitEngine.Var) && include(OutfitEngine.Var)) names.Insert(0, OutfitEngine.Var);
             if (names.Count == 0) continue;
             desired.Add("#" + group);
@@ -104,7 +110,9 @@ internal sealed class CharacterSheet : UserControl
                 groups.Add((key[1..], new TextBlock { Text = key[1..].ToUpperInvariant(), Style = Ui.Style("Legend") }, []));
                 continue;
             }
-            ISyncView row = key == OutfitEngine.Var ? new OutfitEditor(wb) : wb.Catalog.Vars[key].Multi ? new MultiField(wb, wb.Catalog.Vars[key]) : new SingleField(wb, wb.Catalog.Vars[key]);
+            ISyncView row = key == OutfitEngine.Var ? new OutfitEditor(wb) :
+                wb.Catalog.Vars[key].Multi ? new MultiField(wb, wb.Catalog.Vars[key]) :
+                new SingleField(wb, wb.Catalog.Vars[key], sceneCharacter && BodyMorphology.IsField(key));
             rows.Add(row);
             groups[^1].Rows.Add((UIElement)row);
         }
@@ -156,17 +164,20 @@ internal sealed class SingleField : ContentControl, ISyncView
     readonly VarDef def;
     readonly ComboBox combo;
     readonly TextBox custom;
+    readonly Button dice;
     readonly ToggleButton lockButton;
     readonly TextBlock label;
+    readonly bool sceneMorphology;
     bool syncing;
 
     internal string Key => def.Key;
     internal ComboBox Combo => combo;
 
-    public SingleField(Workbench wb, VarDef def)
+    public SingleField(Workbench wb, VarDef def, bool sceneMorphology = false)
     {
         this.wb = wb;
         this.def = def;
+        this.sceneMorphology = sceneMorphology;
         const string typed = "Personalizado (escrever em inglês)…";
         if (def.IsColor)
         {
@@ -174,7 +185,12 @@ internal sealed class SingleField : ContentControl, ISyncView
             combo = Ui.ColorCombo(def.Options, picker: true);
             combo.Items.Add(new ComboBoxItem { Content = typed, Tag = PromptEngine.Custom });
         }
-        else combo = Ui.Combo(def.Options.Cast<object>().Append(PromptEngine.Custom), o => o is OptionDef d ? d.Pt : typed, Ui.GroupsOf(def.Options));
+        else
+        {
+            var items = def.Options.Cast<object>();
+            if (!def.SceneOnly) items = items.Append(PromptEngine.Custom);
+            combo = Ui.Combo(items, o => o is OptionDef d ? d.Pt : typed, Ui.GroupsOf(def.Options));
+        }
         CharacterSheet.PassWheel(combo);
         combo.SelectionChanged += (_, _) =>
         {
@@ -193,7 +209,7 @@ internal sealed class SingleField : ContentControl, ISyncView
         custom.Margin = new Thickness(0, 6, 0, 0);
         custom.TextChanged += (_, _) => { if (!syncing) wb.SetCustom(def.Key, custom.Text); };
 
-        var dice = Ui.Icon(Ui.IconDice, "Sortear " + def.Label.ToLowerInvariant(), (_, _) => wb.Randomize(def.Key));
+        dice = Ui.Icon(Ui.IconDice, "Sortear " + def.Label.ToLowerInvariant(), (_, _) => wb.Randomize(def.Key));
         lockButton = Ui.LockToggle("Travar: não muda ao trocar de pose nem ao sortear");
         lockButton.Click += (_, _) => wb.ToggleLock(def.Key);
         var grid = Ui.Row(def.Label, new StackPanel { Children = { combo, custom } }, dice, lockButton);
@@ -217,7 +233,8 @@ internal sealed class SingleField : ContentControl, ISyncView
         custom.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         var text = wb.Sel.Custom.GetValueOrDefault(def.Key) ?? "";
         if (custom.Text != text) custom.Text = text;
-        var locked = wb.Locks.Contains(def.Key);
+        var locked = sceneMorphology ? SceneSelections.IsLocked(wb.Locks, def.Key) : wb.Locks.Contains(def.Key);
+        if (sceneMorphology) dice.IsEnabled = !locked;
         lockButton.IsChecked = locked;
         label.Foreground = locked ? Ui.Res<Brush>("Accent") : Ui.Res<Brush>("Muted");
         syncing = false;

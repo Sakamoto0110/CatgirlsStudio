@@ -8,6 +8,8 @@ namespace CatgirlStudio.Core;
 public sealed class SceneCatalog
 {
     public const string Schema = "catgirl.scene-catalog/1";
+    public const string PreviousCatalogRef =
+        "sha256:0e8faedfe1d6f5a5ac3aba7440940c8c35e4b55cb320d720a81d0a4e12cc8bcf";
     public required string SchemaVersion { get; init; }
     public required Dictionary<string, string> FieldScopes { get; init; }
     public required Dictionary<string, Dictionary<string, JsonElement>> SceneContext { get; init; }

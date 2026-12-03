@@ -178,6 +178,7 @@ internal sealed class Workbench
 
     public void Randomize(string name)
     {
+        if (transient && BodyMorphology.IsField(name) && SceneSelections.IsLocked(Locks, name)) return;
         SetRandom(name);
         Update();
     }

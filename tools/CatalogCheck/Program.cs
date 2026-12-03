@@ -95,7 +95,7 @@ Selection? ContextFor(string name, HashSet<string> seen)
         }
     return null;
 }
-foreach (var def in catalog.Vars.Values)
+foreach (var def in catalog.Vars.Values.Where(field => !field.SceneOnly))
 {
     var ctx = ContextFor(def.Key, []);
     if (ctx is null) { problems.Add($"var {def.Key}: no selection reaches it, so it never shows up"); continue; }

@@ -72,6 +72,7 @@ public sealed partial class PromptEngine
         var s = new Selection { PrefabId = prefabId ?? Catalog.Prefabs[0].Id };
         foreach (var (name, def) in Vars)
         {
+            if (def.SceneOnly) continue;
             if (def.Multi) s.Lists[name] = [.. def.DefaultMany];
             else if (def.Default is not null) s.Values[name] = def.Default;
         }
@@ -97,7 +98,7 @@ public sealed partial class PromptEngine
             into.Values[name] = ColorWords.Canonical(hex); // a color picked by hand
             return true;
         }
-        if (raw is not string value || (value != Custom && def.Find(value) is null)) return false;
+        if (raw is not string value || (value == Custom ? def.SceneOnly : def.Find(value) is null)) return false;
         into.Values[name] = value;
         return true;
     }

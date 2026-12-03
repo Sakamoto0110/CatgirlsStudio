@@ -12,6 +12,7 @@ internal static class Expansion25Checks
         var vocabulary = SceneCatalog.Load(File.ReadAllBytes(Path.Combine(data, "scene25.json")), engine.Catalog);
         var composer = new SceneComposer(new SceneSelections(engine), vocabulary, SceneCatalog.Reference(hashes));
         ContextCoverageChecks.Run(engine, composer, problems, contextReport);
+        BodyMorphologyChecks.Run(engine, composer, problems, output);
         var draft = composer.New();
         var a = draft.ActiveCharacterIds.Single();
         var first = draft.Characters[a];

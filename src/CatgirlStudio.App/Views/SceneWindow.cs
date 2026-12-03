@@ -53,7 +53,7 @@ internal sealed class SceneWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Ui.Res<Brush>("Bg");
         Foreground = Ui.Res<Brush>("Ink");
-        try { draft = store.Load() ?? composer.New(); }
+        try { draft = composer.UpgradeDraft(store.Load() ?? composer.New()); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
             draft = composer.New();
@@ -69,7 +69,8 @@ internal sealed class SceneWindow : Window
         sceneEditor.Changed += () => EditorChanged(scene: true);
         characterEditor.Changed += () => EditorChanged(scene: false);
         var sceneSheet = new CharacterSheet(sceneEditor, "Campos da cena", SceneSelections.IsGlobal, () => composition.SceneFields);
-        var characterSheet = new CharacterSheet(characterEditor, "Personagem selecionada", key => !SceneSelections.IsGlobal(key));
+        var characterSheet = new CharacterSheet(characterEditor, "Personagem selecionada", key => !SceneSelections.IsGlobal(key),
+            sceneCharacter: true);
         tabs = new(new TabControl(),
             Tab("Cena", WithHeader(sceneExtra, sceneSheet)),
             Tab("Personagem", WithHeader(characterExtra, characterSheet)),
@@ -255,6 +256,7 @@ internal sealed class SceneWindow : Window
         else
         {
             var pick = Pick(Participants(draft.ActiveCharacterIds), selected, id => { selected = id; Refresh(); });
+            pick.Name = "EditingParticipant";
             activation.Children.Add(Ui.Row("Em edição", pick,
                 Ui.Button("Inverter ordem", click: (_, _) => Run(() =>
                 {
@@ -506,7 +508,7 @@ internal sealed class SceneWindow : Window
         var popup = Dialog("Copiar traços", content);
         content.Children.Add(Row("Origem", Pick(Participants(draft.Characters.Keys.Where(id => id != target)), source, id => source = id!)));
         content.Children.Add(Ui.Text("Destino · " + DisplayName(target), "Small"));
-        var checks = composer.Selections.Engine.Catalog.IdentityVars.Select(field =>
+        var checks = composer.Selections.Engine.Catalog.SceneIdentityVars.Select(field =>
             new CheckBox { Content = field.Label, Tag = field.Key, Margin = new Thickness(4) }).ToArray();
         foreach (var check in checks) content.Children.Add(check);
         content.Children.Add(Ui.Button("Copiar selecionados", click: (_, _) => popup.DialogResult = true));
@@ -532,7 +534,7 @@ internal sealed class SceneWindow : Window
 
     internal void Open(SceneDraft next)
     {
-        draft = next;
+        draft = composer.UpgradeDraft(next);
         canSave = true;
         RestoreActiveOrder();
         selected = draft.ActiveCharacterIds.FirstOrDefault();

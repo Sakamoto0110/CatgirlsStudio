@@ -13,7 +13,7 @@ public sealed class SceneDraft
 
     public const string Schema = "catgirl.scene-draft/1";
     public string SchemaVersion { get; init; } = Schema;
-    public required string CatalogRef { get; init; }
+    public required string CatalogRef { get; set; }
     public SceneFields Scene { get; init; } = new();
     public Dictionary<string, CharacterDraft> Characters { get; init; } = new(StringComparer.Ordinal);
     public List<string> ActiveCharacterIds { get; init; } = [];

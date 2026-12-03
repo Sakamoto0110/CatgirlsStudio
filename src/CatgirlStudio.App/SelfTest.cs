@@ -17,6 +17,7 @@ internal static class SelfTest
         try
         {
             await Expansion02SelfTest.Run(window, log);
+            await Expansion25SelfTest.Run(window, log);
             wb.SelectPrefab("mascote");
             log.Add("format after Mascote: " + wb.Sel.Values["format"]);
 

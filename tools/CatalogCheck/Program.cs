@@ -241,6 +241,9 @@ if (catalog.Blocks.TryGetValue("referenceLead", out var lead))
 else problems.Add("blocks.referenceLead is missing (the NPC window asks for new scenes with it)");
 
 Expansion02Checks.Run(engine, outfit, outfitsJson, problems);
+var sceneEvidence = Array.IndexOf(args, "--scene-evidence");
+Expansion25Checks.Run(engine, Path.Combine(root, "data"), problems,
+    sceneEvidence >= 0 && sceneEvidence + 1 < args.Length ? args[sceneEvidence + 1] : null);
 
 Console.WriteLine($"prefabs: {catalog.Prefabs.Count} | variables: {catalog.Vars.Count} | outfit pieces: {outfit.Slots.Values.Sum(s => s.Pieces.Count)} | prompt length {lengths.Min()}-{lengths.Max()} chars");
 Console.WriteLine($"problems: {problems.Count}");

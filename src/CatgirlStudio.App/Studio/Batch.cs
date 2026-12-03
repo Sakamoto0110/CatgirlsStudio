@@ -27,6 +27,8 @@ internal sealed class BatchJob
     public required Selection Selection { get; init; }
     /// <summary>The prompt of a new image, or the change request of an edit.</summary>
     public required string Prompt { get; init; }
+    public SceneComposition? Scene { get; init; }
+    public int? Seed { get; init; }
     public bool HandEdited { get; init; }
     /// <summary>The image this job edits (or, with <see cref="UsesReference"/>, attaches as the
     /// character reference); null for a new image.</summary>
@@ -157,7 +159,7 @@ internal sealed class BatchQueue(Generation gen)
         try
         {
             var tag = new BatchTag(Id, job.Number, job.Kind + ": " + job.Label);
-            var request = job.Source is { } source
+            var request = job.Scene is not null ? await gen.ForScene(job, tag) : job.Source is { } source
                 ? job.UsesReference
                     ? await Generation.FromReference(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)
                     : await Generation.EditOf(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)

@@ -5,6 +5,7 @@ using System.Windows.Media.Imaging;
 using CatgirlStudio.App.Studio;
 using CatgirlStudio.App.Theme;
 using CatgirlStudio.App.Views;
+using CatgirlStudio.Core;
 
 namespace CatgirlStudio.App;
 
@@ -22,11 +23,14 @@ internal sealed class MainWindow : Window
     internal NpcBook Npcs { get; }
     internal BatchQueue NpcQueue { get; }
     NpcWindow? npcWindow;
+    SceneWindow? sceneWindow;
+    readonly SceneComposer scenes;
 
-    public MainWindow(Workbench wb, IImageApi api, ImageStore store)
+    public MainWindow(Workbench wb, IImageApi api, ImageStore store, SceneComposer scenes)
     {
         this.wb = wb;
-        Title = "Catgirl Studio" + (api.Fake ? " · modo de teste" : "");
+        this.scenes = scenes;
+        Title = "Catgirl Studio 2.5 · experimental" + (api.Fake ? " · modo de teste" : "");
         Width = 1760;
         Height = 1000;
         MinWidth = 1280;
@@ -57,6 +61,7 @@ internal sealed class MainWindow : Window
         var npcs = Ui.IconTextButton(Ui.IconPeople, "NPCs", click: (_, _) => ShowNpcs());
         npcs.ToolTip = "Personagens fixas: retrato de referência, expressões, roupas e cenas com o mesmo rosto";
         actions.Children.Add(npcs);
+        actions.Children.Add(Ui.Button("Cenas 2.5", click: (_, _) => ShowScenes()));
         actions.Children.Add(Ui.IconTextButton(Ui.IconDice, "Sortear campos", click: (_, _) => wb.RandomizeAll()));
         actions.Children.Add(Ui.Button("Pose aleatória", click: (_, _) => wb.RandomPose()));
         actions.Children.Add(Ui.Button("Restaurar padrão", click: (_, _) => Reset()));
@@ -103,7 +108,8 @@ internal sealed class MainWindow : Window
         SourceInitialized += (_, _) => ThemeColors.DarkTitleBar(this);
         Closing += (_, e) =>
         {
-            var left = new[] { Studio.Batch, NpcQueue }.Sum(q => q.Count(JobState.Queued) + q.Count(JobState.Running));
+            var left = new[] { Studio.Batch, NpcQueue, sceneWindow?.Queue }.OfType<BatchQueue>()
+                .Sum(q => q.Count(JobState.Queued) + q.Count(JobState.Running));
             if (left > 0 && MessageBox.Show(this,
                     $"Ainda há {left} imagem(ns) gerando ou na fila (no lote ou nas NPCs). Fechar agora interrompe tudo, e as que já foram pedidas podem ser cobradas mesmo assim.",
                     "Fechar o Catgirl Studio", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK)
@@ -114,6 +120,19 @@ internal sealed class MainWindow : Window
             Studio.ReleaseBatchWindow();
             npcWindow?.AllowClose();
         };
+    }
+
+    internal SceneWindow ShowScenes()
+    {
+        if (sceneWindow is null)
+        {
+            sceneWindow = new SceneWindow(this, scenes, Studio.Gen);
+            sceneWindow.Closed += (_, _) => sceneWindow = null;
+        }
+        if (!sceneWindow.IsVisible) sceneWindow.Show();
+        if (sceneWindow.WindowState == WindowState.Minimized) sceneWindow.WindowState = WindowState.Normal;
+        sceneWindow.Activate();
+        return sceneWindow;
     }
 
     /// <summary>Opens the NPC window (made once; closing it only hides it, so images keep coming in).</summary>

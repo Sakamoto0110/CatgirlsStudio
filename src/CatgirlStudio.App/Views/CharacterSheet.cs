@@ -25,6 +25,8 @@ internal sealed class CharacterSheet : UserControl
     const string RightFrom = "Roupa";
 
     readonly Workbench wb;
+    readonly Predicate<string> include;
+    readonly Func<IReadOnlySet<string>> reachable;
     readonly StackPanel left = new(), right = new();
     readonly ScrollViewer leftScroll, rightScroll;
     readonly ColumnDefinition gap = new() { Width = new GridLength(0) }, rightColumn = new() { Width = new GridLength(0) };
@@ -39,11 +41,14 @@ internal sealed class CharacterSheet : UserControl
     /// <summary>For the self-test: the drop-down of a single-choice field on screen.</summary>
     internal ComboBox? ComboFor(string key) => rows.OfType<SingleField>().FirstOrDefault(f => f.Key == key)?.Combo;
 
-    public CharacterSheet(Workbench wb)
+    public CharacterSheet(Workbench wb, string title = "Personagem e cena",
+        Predicate<string>? include = null, Func<IReadOnlySet<string>>? reachable = null)
     {
         this.wb = wb;
+        this.include = include ?? (_ => true);
+        this.reachable = reachable ?? (() => wb.Result.Used);
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = false };
-        head.Children.Add(Ui.Text("Personagem e cena", "H2"));
+        head.Children.Add(Ui.Text(title, "H2"));
         var hint = Ui.Text("sorteia ou trava cada campo pelos botões à direita", "Small", new Thickness(12, 4, 0, 0));
         head.Children.Add(hint);
 
@@ -75,12 +80,12 @@ internal sealed class CharacterSheet : UserControl
 
     void Sync()
     {
-        var used = wb.Result.Used;
+        var used = reachable();
         var desired = new List<string>();
         foreach (var group in wb.Catalog.Groups)
         {
-            var names = wb.Catalog.Vars.Values.Where(v => v.Group == group && used.Contains(v.Key)).Select(v => v.Key).ToList();
-            if (group == "Roupa" && used.Contains(OutfitEngine.Var)) names.Insert(0, OutfitEngine.Var);
+            var names = wb.Catalog.Vars.Values.Where(v => v.Group == group && used.Contains(v.Key) && include(v.Key)).Select(v => v.Key).ToList();
+            if (group == "Roupa" && used.Contains(OutfitEngine.Var) && include(OutfitEngine.Var)) names.Insert(0, OutfitEngine.Var);
             if (names.Count == 0) continue;
             desired.Add("#" + group);
             desired.AddRange(names);

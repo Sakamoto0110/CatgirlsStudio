@@ -1,0 +1,66 @@
+# Experimental Studio scenes
+
+Open **Cenas 2.5** from the Studio toolbar, or start the experimental
+executable with `--scenes`. The character, NPC, wardrobe, favorites and batch
+flows from expansion 2.0 remain in the main window. The experimental build
+stores settings, favorites, scene documents and its gallery under
+`%AppData%\CatgirlStudio-2.5`. It starts with simulated images. Use separate
+`--data` and `--out` paths for disposable runs. Existing Stable Studio
+folders are protected. The existing image transport can be selected
+explicitly with `--live`, which was outside this validation.
+
+The Scene tab edits reachable global controls and their targets. The
+Character tab edits the selected active character, including an individual
+pose, wardrobe, action, complement, alias and reference. To reduce a
+two-character scene, select the character to keep and then change the
+active count. The Interactions tab identifies each direction and puts the
+response under its target and interaction ID. An alias identifies a
+character in the UI and remains outside the composed prompt.
+
+Import and export use `catgirl.scene-draft/1` from 2.5-A. Character IDs
+are the keys of the character map. Legacy import preserves the source and
+uses the original single-character prompt for compatible scenes. The batch
+receives the composed text and a serialized snapshot of the scene when it
+is queued. Existing retry and stop controls apply within the running Studio
+session. A document with more than two active characters opens read-only.
+Create a variant explicitly to select up to two while retaining the
+original and all stored characters.
+
+## Catalog and Explorer handoff
+
+The build embeds the three cumulative catalogs from
+`d540ab7061a00577d87d823a8fb120ad19eaa4e9` and the shared `scene25.json`
+authored by 2.5-A. The scene catalog reference is
+`sha256:0e8faedfe1d6f5a5ac3aba7440940c8c35e4b55cb320d720a81d0a4e12cc8bcf`.
+It covers all four files. Studio and Explorer exchange the scene document
+with that reference. Explorer owns the instance projection and CSP.
+
+Some existing options lack 2.5 contextual text in the supplied catalog.
+The Studio preserves and diagnoses those selections. Zero-character
+composition uses the supplied scene variants and skips character
+instructions. For a new scene, a subject-specific global field is applied
+only when its explicit target is effective. The scene preset affordance
+applies only global defaults. Automatic role insertion from Explorer
+presets is outside the Studio UI.
+
+The current transport supports one reference attached to one active
+character. Studio blocks a multi-character request with an identity
+reference or a request with multiple references, preserving the intended
+associations in its document. Full scene satisfiability stays UNKNOWN
+outside the rules evaluated by the shared contract. Image quality with two
+characters has not been evaluated.
+
+## Verification
+
+```powershell
+dotnet build CatgirlStudio.slnx -c Release
+dotnet run --project tools/CatalogCheck -c Release -- --scene-evidence <evidence-directory>
+python tools/CheckScene25Parity.py --cli <2.5-A-cli> --catalog <2.5-A-catalog-directory> --evidence <evidence-directory> --output <report-directory>
+```
+
+The CLI replay checks that active and stored character counts, applied
+actions, interactions and responses agree. It also checks canonical axis
+reuse, owner-specific CSP counts, cancellation and the distinction between
+raw locks and effective containment. Run the published Studio with
+`--fake --selftest <report-file>` and fresh experimental paths to exercise
+the real controls, persistence and simulated requests.

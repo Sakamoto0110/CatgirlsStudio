@@ -21,6 +21,7 @@ internal sealed class Workbench
     const int MaxFavorites = 60;
 
     readonly Random random = new();
+    readonly bool transient;
 
     public PromptEngine Engine { get; }
     public Catalog Catalog => Engine.Catalog;
@@ -47,12 +48,21 @@ internal sealed class Workbench
     /// <summary>Raised after any change to the selection, locks or baseline.</summary>
     public event Action? Changed;
 
-    public Workbench(PromptEngine engine)
+    public Workbench(PromptEngine engine, bool transient = false)
     {
         Engine = engine;
+        this.transient = transient;
         Sel = engine.DefaultSelection();
-        Restore();
+        if (!transient) Restore();
         Result = engine.Build(Sel);
+    }
+
+    internal void LoadSceneEditor(Selection selection, IEnumerable<string> locks)
+    {
+        Sel = selection.Clone();
+        Locks.Clear();
+        Locks.UnionWith(locks.Select(key => key.StartsWith("attributes.", StringComparison.Ordinal) ? key[11..] : key));
+        Update(save: false);
     }
 
     public Prefab Prefab => Engine.FindPrefab(Sel.PrefabId);
@@ -339,6 +349,7 @@ internal sealed class Workbench
 
     void Save()
     {
+        if (transient) return;
         var state = new JsonObject
         {
             ["selection"] = Sel.ToJson(),
@@ -352,6 +363,7 @@ internal sealed class Workbench
 
     void SaveFavorites()
     {
+        if (transient) return;
         var list = new JsonArray(Favorites.Select(f => (JsonNode)new JsonObject
         {
             ["name"] = f.Name,

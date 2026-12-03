@@ -13,7 +13,8 @@ internal sealed record NpcTag(string Id, string Name, string Label);
 /// <summary>One request for the Images API: the body to send and what to save with each image.</summary>
 internal sealed record ImageRequest(
     string Endpoint, JsonObject Body, string Kind, Selection Selection,
-    string? Parent = null, (int W, int H)? Crop = null, bool HandEdited = false, BatchTag? Batch = null, NpcTag? Npc = null);
+    string? Parent = null, (int W, int H)? Crop = null, bool HandEdited = false, BatchTag? Batch = null, NpcTag? Npc = null,
+    SceneComposition? Scene = null, int? Seed = null);
 
 /// <summary>The images a request saved, and what the API reported they cost together.</summary>
 internal sealed record ImageOutcome(IReadOnlyList<StoredImage> Images, double? Cost);
@@ -22,6 +23,7 @@ internal sealed record ImageOutcome(IReadOnlyList<StoredImage> Images, double? C
 /// panel and the batch queue both go through here, so every image is saved the same way.</summary>
 internal sealed class Generation(IImageApi api, ImageStore store)
 {
+    internal const int SceneCapacity = 2;
     public IImageApi Api => api;
     public ImageStore Store => store;
 
@@ -92,6 +94,7 @@ internal sealed class Generation(IImageApi api, ImageStore store)
     /// screen size). API errors the user can act on come as <see cref="StudioException"/>.</summary>
     public async Task<ImageOutcome> Run(ImageRequest r, CancellationToken ct = default)
     {
+        if (r.Scene is { } scene && SceneLimit(scene) is { } issue) throw new StudioException(issue);
         var result = await api.PostAsync(r.Endpoint, r.Body, ct);
         var total = Pricing.CostOf(result.Usage);
         var each = total is { } t ? Math.Round(t / result.Images.Count, 5) : (double?)null;
@@ -118,9 +121,35 @@ internal sealed class Generation(IImageApi api, ImageStore store)
                 ["batch"] = r.Batch is { } b ? new JsonObject { ["id"] = b.Id, ["item"] = b.Item, ["label"] = b.Label } : null,
                 ["npc"] = r.Npc is { } npc ? new JsonObject { ["id"] = npc.Id, ["name"] = npc.Name, ["label"] = npc.Label } : null
             };
+            if (r.Scene is { } sceneSnap) meta["sceneDraft"] = JsonNode.Parse(sceneSnap.Document);
+            if (r.Seed is { } seed) meta["seed"] = seed;
             var bytes = r.Crop is { } size ? Png.CenterCrop(png, size.W, size.H) : png;
             saved.Add(store.Save(bytes, meta, r.Selection.PrefabId));
         }
         return new ImageOutcome(saved, total);
+    }
+
+    internal static string? SceneLimit(SceneComposition snapshot)
+    {
+        var count = SceneDraft.Parse(snapshot.Document).ActiveCharacterIds.Count;
+        if (count > SceneCapacity) return "A geração aceita até duas personagens ativas.";
+        if (!snapshot.Valid) return "Corrija os erros da cena antes de gerar.";
+        if (snapshot.References.Count > 1 || (snapshot.References.Count == 1 && count != 1))
+            return "O fornecedor só aceita referência de identidade para uma única personagem ativa.";
+        return null;
+    }
+
+    internal async Task<ImageRequest> ForScene(BatchJob job, BatchTag batch)
+    {
+        var snapshot = job.Scene!;
+        if (SceneLimit(snapshot) is { } issue) throw new StudioException(issue);
+        var request = New(job.Selection, snapshot.Text, job.Model!, job.Quality!, batch: batch);
+        if (snapshot.References.SingleOrDefault() is { } link)
+        {
+            var image = store.Get(link.Asset) ?? throw new StudioException("A imagem de referência não está na biblioteca experimental.");
+            request = await FromReference(image, "Use the attached image as the identity reference for Participant 1.\n\n" +
+                snapshot.Text, job.Selection, job.Model!, job.Quality!, batch);
+        }
+        return request with { Scene = snapshot, Seed = job.Seed };
     }
 }

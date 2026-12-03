@@ -20,7 +20,10 @@ public interface IPromptProvider
     void AddDefaults(Selection s);
 }
 
-public sealed record PromptPart(string Key, string Name, string LabelPt, string Text);
+public sealed record PromptPart(string Key, string Name, string LabelPt, string Text)
+{
+    public string? EditInstruction { get; init; }
+}
 
 /// <summary>A customizable property of a piece (color, pattern, sleeves...).</summary>
 public sealed class PropDef
@@ -61,6 +64,8 @@ public sealed class Piece
     public IReadOnlySet<string> Covers { get; init; } = new HashSet<string>();
     /// <summary>At-home piece (a little midriff, thin straps): switches the modesty rule to the relaxed one.</summary>
     public bool Relaxed { get; init; }
+    /// <summary>Optional key into the catalog's garment instructions.</summary>
+    public string? ModestyProfile { get; init; }
     public required IReadOnlyList<PieceProp> Props { get; init; }
 }
 
@@ -87,14 +92,15 @@ public sealed record SlotState(OutfitSlot Slot, Piece Piece, IReadOnlyList<Piece
 public sealed partial class OutfitEngine : IPromptProvider
 {
     public const string Var = "outfit";
-    /// <summary>{{outfitModesty}}: the house modesty rule, relaxed while an at-home piece is worn.</summary>
+    /// <summary>{{outfitModesty}}: instructions for active garments or the legacy outfit rule.</summary>
     public const string ModestyVar = "outfitModesty";
     const string ThemePiece = "@theme";
 
-    [GeneratedRegex(@"(?<!\{)\{([A-Za-z]+)\}(?!\})")] private static partial Regex PropRx();
+    const string PropName = "[A-Za-z][A-Za-z0-9_]*";
+    [GeneratedRegex(@"(?<!\{)\{(" + PropName + @")\}(?!\})")] private static partial Regex PropRx();
     // "a" right before a property ("a {fit} {color} blouse"): marked, then settled once the
     // properties are in, so it reads "an oversized..." or "an olive green..." when it should
-    [GeneratedRegex(@"\ba (?=\{[A-Za-z]+\}(?!\}))")] private static partial Regex ArticleRx();
+    [GeneratedRegex(@"\ba (?=\{" + PropName + @"\}(?!\}))")] private static partial Regex ArticleRx();
     [GeneratedRegex("\u0001(?<gap>[\\s" + PromptEngine.EmptyMarker + "]*)(?<next>\\S)")] private static partial Regex MarkedArticleRx();
     const string ArticleMark = "\u0001";
 
@@ -102,7 +108,7 @@ public sealed partial class OutfitEngine : IPromptProvider
     public IReadOnlyList<OutfitMode> Modes { get; }
     public OrderedDictionary<string, OutfitSlot> Slots { get; }
     public IReadOnlyDictionary<string, PropDef> Props { get; }
-    /// <summary>The modesty rule: "default", and "relaxed" for at-home pieces.</summary>
+    /// <summary>The legacy rules and the named, piece-specific garment instructions.</summary>
     public IReadOnlyDictionary<string, string> Modesty { get; }
     readonly Dictionary<string, string> defaults = [];
 
@@ -157,6 +163,7 @@ public sealed partial class OutfitEngine : IPromptProvider
                 Legs = p.TryGetProperty("legs", out var legs) && legs.ValueKind == JsonValueKind.True,
                 Covers = p.TryGetProperty("covers", out var c) ? c.EnumerateArray().Select(x => x.GetString()!).ToHashSet() : new HashSet<string>(),
                 Relaxed = p.TryGetProperty("relaxed", out var r) && r.ValueKind == JsonValueKind.True,
+                ModestyProfile = ReadModestyProfile(s.Name, p),
                 Props = MergeProps(slotProps, p.TryGetProperty("props", out var pp) ? pp : default, s.Name, p.GetProperty("id").GetString()!)
             }).ToList();
             Slots[s.Name] = new OutfitSlot
@@ -167,6 +174,15 @@ public sealed partial class OutfitEngine : IPromptProvider
                 Pieces = pieces
             };
         }
+    }
+
+    string? ReadModestyProfile(string slot, JsonElement piece)
+    {
+        if (!piece.TryGetProperty("modestyProfile", out var value)) return null;
+        if (value.ValueKind == JsonValueKind.String && value.GetString() is { } key &&
+            Modesty.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text)) return key;
+        throw new InvalidDataException(
+            $"outfits.json: {slot}/{piece.GetProperty("id").GetString()} names an unsupported modestyProfile: {value.GetRawText()}");
     }
 
     // a slot's props apply to every piece; a piece adds or overrides them, and null removes one
@@ -226,6 +242,7 @@ public sealed partial class OutfitEngine : IPromptProvider
     {
         var mode = Mode(s);
         var pieces = mode.Slots.ToDictionary(x => x, x => PieceIn(x, s));
+        // Even a covered piece can cover another slot. Filter only after collecting covers.
         var covered = pieces.Values.SelectMany(p => p.Covers).ToHashSet();
         var mainPiece = covered.Contains(mode.Main)
             ? pieces.Values.FirstOrDefault(p => p.Covers.Contains(mode.Main)) ?? pieces[mode.Main]
@@ -286,15 +303,43 @@ public sealed partial class OutfitEngine : IPromptProvider
     /// <summary>True while an at-home piece is worn (in a slot that is in use).</summary>
     public bool IsRelaxed(Selection s) => State(s).Any(x => x.Piece.Relaxed);
 
-    // the modesty rule has no parts: a quick edit names the pieces that changed, not the rule
-    public IReadOnlyList<PromptPart> Parts(string name, Selection s) => name == ModestyVar ? [] :
-        State(s).Select(x => new PromptPart("outfit." + x.Slot.Id, x.Slot.Name, x.Slot.Pt, PieceText(x.Slot.Id, x.Piece, s))).ToList();
+    // A quick edit includes a garment's own instructions with the changed piece.
+    public IReadOnlyList<PromptPart> Parts(string name, Selection s)
+    {
+        if (name == ModestyVar) return [];
+        var mode = Mode(s);
+        return State(s).Select(row => new PromptPart("outfit." + row.Slot.Id, row.Slot.Name, row.Slot.Pt,
+            PieceText(row.Slot.Id, row.Piece, s))
+        {
+            EditInstruction = ModestyInstruction(mode, row)
+        }).ToList();
+    }
 
     public string Text(string name, Selection s)
     {
-        if (name == ModestyVar) return Modesty[IsRelaxed(s) ? "relaxed" : "default"];
+        if (name == ModestyVar) return ModestyText(s);
         var items = Parts(name, s).Select(p => PromptEngine.Tidy(p.Text)).Where(t => t.Length > 0).ToList();
         return items.Count < 2 ? string.Concat(items) : string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1];
+    }
+
+    string ModestyText(Selection s)
+    {
+        var mode = Mode(s);
+        var active = State(s);
+        var instructions = active.Select(row => ModestyInstruction(mode, row)).OfType<string>().ToList();
+        if (instructions.Count > 0) return string.Join(" ", instructions);
+        return Modesty[active.Any(row => row.Piece.Relaxed) ? "relaxed" : "default"];
+    }
+
+    string? ModestyInstruction(OutfitMode mode, SlotState row)
+    {
+        var slot = row.Slot.Id;
+        var eligible = mode.Id == "pieces"
+            ? slot is "top" or "outer" or "bottom" or "underTop" or "underBottom"
+            : slot == mode.Main;
+        return eligible && row.Piece.ModestyProfile is { } profile
+            ? $"Apply these instructions only to the selected {row.Slot.Name}. {Modesty[profile]}"
+            : null;
     }
 
     public void AddDefaults(Selection s)

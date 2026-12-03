@@ -12,8 +12,7 @@ public sealed record EditRequestResult(IReadOnlyList<EditChange> Changes, string
 public sealed record BuildResult(string Text, IReadOnlySet<string> Used);
 
 /// <summary>
-/// Builds prompts from the catalog. This is a line-by-line port of engine.js (the web page's
-/// engine); tools/CatalogCheck compares the two on every prefab and option, so keep them in step.
+/// Builds desktop prompts from the catalog and its outfit provider.
 /// </summary>
 public sealed partial class PromptEngine
 {
@@ -278,8 +277,10 @@ public sealed partial class PromptEngine
                 {
                     var pa = a.GetValueOrDefault(key);
                     var pb = b.FirstOrDefault(p => p.Key == key);
-                    var t0 = pa is null ? "" : Tidy(Expand(pa.Text, before, null));
-                    var t1 = pb is null ? "" : Tidy(Expand(pb.Text, now, null));
+                    string EditPart(PromptPart? part, Selection s) => part is null ? "" :
+                        Tidy(Expand(part.EditInstruction is { } instruction ? part.Text + ". " + instruction : part.Text, s, null));
+                    var t0 = EditPart(pa, before);
+                    var t1 = EditPart(pb, now);
                     if (t0 != t1) changes.Add(new EditChange(key, (pb ?? pa)!.Name, (pb ?? pa)!.LabelPt, t1));
                 }
                 continue;

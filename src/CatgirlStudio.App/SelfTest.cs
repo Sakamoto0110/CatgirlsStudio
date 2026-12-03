@@ -16,6 +16,7 @@ internal static class SelfTest
         string Wears() => wb.Result.Text.Split('\n').First(l => l.StartsWith("An adult")).Split("She wears ")[1].Split(". ")[0];
         try
         {
+            await Expansion02SelfTest.Run(window, log);
             wb.SelectPrefab("mascote");
             log.Add("format after Mascote: " + wb.Sel.Values["format"]);
 

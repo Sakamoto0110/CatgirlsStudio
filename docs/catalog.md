@@ -90,6 +90,13 @@ properties and uses `{property}` in its English phrase.
   `legs` controls whether legwear is offered for the active silhouette.
 - `theme` limits a piece to the matching style. `relaxed` selects the relaxed
   text for `{{outfitModesty}}`.
+- `modestyProfile` optionally references an entry in `outfits.modesty`. Ready
+  outfits and dresses use their active main garment's profile. Pieces mode
+  scopes each profile to the garment that owns it. Covered pieces still take
+  part in calculating coverage, then their text, properties and profiles are
+  omitted. The legacy default or relaxed text applies when there is no
+  eligible active profile. Quick edits carry an explicit profile with the
+  changed garment.
 - In Pieces mode, selecting no top uses the basic cotton bra if no bra is
   specified. An explicitly selected bra is preserved.
 - `group` puts a piece under a heading in its slot list. Use `Montar por partes`
@@ -138,6 +145,42 @@ a category from the catalog, English pose text, and any applicable defaults.
 Use `"outfit": "<id>"` to select a ready outfit. Leave character defaults out
 of a pose that should keep the current character intact.
 
+Applying the preset in Studio switches to **Pronta** if the outfit is unlocked.
+The outfit lock retains the current mode and garment selections across pose
+changes and restarts. Scene and identity locks protect their own defaults.
+
+## Expansion 02 snapshot
+
+Studio embeds the three files from [data](../data). Use those same UTF-8, LF
+bytes for the Graph Explorer handoff. The Studio base was commit
+`472377504998365a8b514754806969d0d0e57953` with 44 presets. Applying the
+Expansion 02 patch by ID added 36 presets, 52 garments, three scene variables
+and six garment properties. The result has 80 presets, 257 garments,
+45 catalog variables and 23 garment properties.
+
+| File | Base SHA-256 | Final SHA-256 |
+| --- | --- | --- |
+| `catalog.json` | `06e26567f7c3d1a00b6b7784383b38071120ebf87cbd6fe50b56fc82f03fbddf` | `3e1181721c5236faf4867e7a345c8cfc37c4958f39ab405dcc08cb0f4221684d` |
+| `outfits.json` | `2483fc6513aed7a2998b4be25e4d88f0b447eee634d298a8e378dace4c9154e2` | `1f69509f9a00d2df3870ea3147382e308f6dabcfbc784516a2f37ab64df19ebd` |
+| `prefabs.json` | `be192ea98adfdead82378a1971fa7bc277434b50dab49bba855546fdfb72455b` | `c56eb6aed1eba929a57ee8e524bf879210c4afa548a5883603eda9d2f1a77c9e` |
+
+The Studio handoff ZIP has SHA-256
+`0c637db2d8b7cc519aad97c04111fa695d2a474dd074672026dda56d592c755d`.
+Its unchanged `expansion.patch.json` has SHA-256
+`5e41e9d831007a9857e954d79238938ac5ae2fe904355fcff84318a3c6821bb0`.
+The catalog's current house-rule note differed from the patch guard. A
+temporary base copy retained its adult, cute, cozy and non-sensual guidance
+as a legacy note and restored the expected source line for the guarded
+replacement. The outfit note applied directly. The packaged validator
+checked the final data against this reconciled base and the original patch.
+
+Beach templates reach **Iluminação da cena**, **Condições do litoral** and
+**Objetos de praia**.
+Pool templates reach lighting. Neutral lighting, neutral weather and an empty
+prop list contribute no scene text. The beach prop picker replaces props in the
+same exclusion slot. JSON import preserves distinct known prop IDs, including
+multiple IDs from the same slot.
+
 ## Check changes
 
 ```powershell
@@ -146,6 +189,8 @@ dotnet run --project tools/CatalogCheck
 
 The checker validates references, option and property combinations, formatted
 prompt output, layering, custom color support, cat-only wording for a human
-woman, and the identity fields and reference lead that NPCs use. Use `-- --show` for a sample
+woman, and the identity fields and reference lead that NPCs use. The desktop
+`--fake --selftest` also checks the Expansion 02 controls, persistence and
+embedded catalog hashes. Use `-- --show` for a sample
 prompt, `-- --colors` to inspect color names, or `-- --compare-web` to compare
 with the frozen browser catalog.

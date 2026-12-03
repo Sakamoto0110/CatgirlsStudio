@@ -295,7 +295,8 @@ internal sealed class Workbench
                 var root = doc.RootElement;
                 if (root.TryGetProperty("selection", out var sel)) LoadInto(Selection.FromJson(sel, Engine));
                 if (root.TryGetProperty("locks", out var locks))
-                    foreach (var l in locks.EnumerateArray()) if (l.GetString() is { } n && Catalog.Vars.ContainsKey(n)) Locks.Add(n);
+                    foreach (var l in locks.EnumerateArray())
+                        if (l.GetString() is { } n && (n == OutfitEngine.Var || Catalog.Vars.ContainsKey(n))) Locks.Add(n);
                 if (root.TryGetProperty("baseline", out var b) && b.ValueKind == JsonValueKind.Object) Baseline = Selection.FromJson(b, Engine);
                 if (root.TryGetProperty("manualPrompt", out var mp) && mp.ValueKind == JsonValueKind.String)
                 {

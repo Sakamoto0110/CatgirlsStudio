@@ -29,7 +29,8 @@ var catalog = Catalog.Load(catalogJson, prefabsJson);
 var outfit = new OutfitEngine(catalog, outfitsJson);
 var engine = new PromptEngine(catalog, outfit);
 // spacing and placeholder leftovers, and "a" before a vowel ("a oversized"), which the outfit engine settles
-var glitch = new Regex(@"\s[.,]|\.\.|,,|, ,| {2}|\b(?:and|with)[.,]||\{\{|\{[A-Za-z]+\}|\ba [aeioAEIO]\w");
+const string propToken = @"\{([A-Za-z][A-Za-z0-9_]*)\}";
+var glitch = new Regex(@"\s[.,]|\.\.|,,|, ,| {2}|\b(?:and|with)[.,]||\{\{|" + propToken + @"|\ba [aeioAEIO]\w");
 bool Bad(string text) => text.Split('\n').Any(glitch.IsMatch);
 // a human woman has no tail or cat ears: those parts of a text sit in [cat: …]
 var catOnly = new Regex(@"(?<!twin )\btails?\b|\bcat ears?\b|\bcat-girl\b|\bpaw-like\b|\bears (?:perked|drooping|flattened)|\[|\]", RegexOptions.IgnoreCase);
@@ -140,8 +141,11 @@ foreach (var mode in outfit.Modes)
             if (!outfit.State(s).Any(x => x.Piece.Id == piece.Id && x.Slot.Id == slotId)) { problems.Add($"{where}: does not show up"); continue; }
             var built = engine.Build(s).Text;
             if (Bad(built)) problems.Add($"{where}: placeholder or spacing glitch");
-            var rule = outfit.State(s).Any(x => x.Piece.Relaxed) ? "relaxed" : "default";
-            if (!built.Contains(outfit.Modesty[rule])) problems.Add($"{where}: the prompt does not carry the {rule} modesty rule");
+            var profile = piece.ModestyProfile;
+            if (profile is not null && !built.Contains(outfit.Modesty[profile]))
+                problems.Add($"{where}: the prompt does not carry the {profile} garment profile");
+            if (!built.Contains(outfit.Text(OutfitEngine.ModestyVar, s)))
+                problems.Add($"{where}: the prompt does not carry the resolved garment instructions");
             foreach (var p in piece.Props)
                 foreach (var o in p.Options)
                 {
@@ -157,7 +161,7 @@ foreach (var slot in outfit.Slots.Values)
     foreach (var piece in slot.Pieces)
     {
         var where = $"outfit {slot.Id}={piece.Id}";
-        var used = Regex.Matches(piece.En, @"(?<!\{)\{([A-Za-z]+)\}(?!\})").Select(m => m.Groups[1].Value).ToHashSet();
+        var used = Regex.Matches(piece.En, @"(?<!\{)" + propToken + @"(?!\})").Select(m => m.Groups[1].Value).ToHashSet();
         foreach (var u in used.Where(u => piece.Props.All(p => p.Key != u))) problems.Add($"{where}: text uses {{{u}}} but the piece declares no such prop");
         foreach (var p in piece.Props.Where(p => !used.Contains(p.Key))) problems.Add($"{where}: prop {p.Key} is declared but the text never uses it");
         foreach (var p in piece.Props)
@@ -235,6 +239,8 @@ if (catalog.Blocks.TryGetValue("referenceLead", out var lead))
         if (Bad(text) || text.Contains('[') || (species == "human" && catOnly.IsMatch(text))) problems.Add($"blocks.referenceLead as {species}: glitch or cat-only words");
     }
 else problems.Add("blocks.referenceLead is missing (the NPC window asks for new scenes with it)");
+
+Expansion02Checks.Run(engine, outfit, outfitsJson, problems);
 
 Console.WriteLine($"prefabs: {catalog.Prefabs.Count} | variables: {catalog.Vars.Count} | outfit pieces: {outfit.Slots.Values.Sum(s => s.Pieces.Count)} | prompt length {lengths.Min()}-{lengths.Max()} chars");
 Console.WriteLine($"problems: {problems.Count}");

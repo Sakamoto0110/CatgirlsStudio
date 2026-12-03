@@ -1,0 +1,2 @@
+# Both consumers use byte-identical catalog snapshots, including on Windows.
+/data/*.json text eol=lf

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace CatgirlStudio.Core;
 
@@ -16,7 +15,7 @@ public sealed record SceneComposition(string Text, IReadOnlySet<string> SceneFie
 }
 
 /// <summary>Composes from a private snapshot and applies only declared catalog rules.</summary>
-public sealed partial class SceneComposer(SceneSelections selections, SceneCatalog catalog, string catalogRef)
+public sealed class SceneComposer(SceneSelections selections, SceneCatalog catalog, string catalogRef)
 {
     sealed class Effect(string owner, string scope, string id, string text, IEnumerable<(string, string)> resources)
     {
@@ -30,9 +29,7 @@ public sealed partial class SceneComposer(SceneSelections selections, SceneCatal
     }
     const string ActorTemplate =
         "{{character}} {{figure}} {{theme}} {{outfitSentence}} {{hairAccessory}} {{accessory}}\n" +
-        "{{vibe}} {{outfitModesty}}\nPose: {{pose}}.\nExpression: {{expression}}, {{gaze}}.";
-    const string SceneTemplate = "{{format}} {{background}}\n{{focus}} {{camera}}\n{{style}} {{palette}}";
-    [GeneratedRegex(@"\{\{(?<field>\w+)\}\}")] private static partial Regex References();
+        "{{outfitModesty}}";
 
     public SceneSelections Selections => selections;
     public SceneCatalog Catalog => catalog;
@@ -99,18 +96,33 @@ public sealed partial class SceneComposer(SceneSelections selections, SceneCatal
         }
         else
         {
-            var scene = ComposeScene(draft, selected, index, effectiveRelations.Keys.ToHashSet(), fields, issues);
-            blocks.Add("Scene\n" + scene);
+            var engine = selections.Engine;
+            var poses = characters.ToDictionary(row => row.Key, row => SceneActorContext.SelectPose(engine, row.Value));
+            var cats = characters.Where(row => engine.HasTrait(row.Value, "cat"))
+                .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+            var context = new ScenePromptContext(engine, draft, selected, index, cats, poses,
+                effectiveRelations.Keys.ToHashSet(StringComparer.Ordinal), fields, issues);
+            var scene = context.Compose();
+            if (scene.Length > 0) blocks.Add("Scene\n" + scene);
             foreach (var id in active)
             {
                 var selection = characters[id];
-                var body = selections.Engine.Expand(ActorTemplate, selection, null);
-                blocks.Add(index[id] + "\n" + PromptEngine.Tidy(body));
+                var pose = poses[id];
+                var body = PromptEngine.Tidy(engine.Expand(ActorTemplate, SceneActorContext.Appearance(selection, id, issues), null)).Replace('\n', ' ');
+                body = SceneActorContext.SeparatePortableProps(body);
+                var background = selected.Values.GetValueOrDefault("background") ?? "";
+                var posture = SceneActorContext.FormatPose(pose, engine, selection, background, id, context.MascotTargets.Contains(id), issues);
+                var expression = SceneActorContext.Expression(engine, selection, pose, id, issues);
+                var gaze = SceneActorContext.Gaze(engine, selection, pose, id, issues);
+                var mood = SceneActorContext.Vibe(engine, selection);
+                var lines = new[] { index[id], body, ActorLine("Pose", posture), ActorLine("Expression", expression),
+                    ActorLine("Gaze", gaze), ActorLine("Mood", mood) };
+                blocks.Add(string.Join("\n", lines.Where(line => line.Length != 0)));
                 if (effectiveActions.TryGetValue(id, out var action)) blocks.Add("Action: " + action.Text);
             }
             blocks.Add(active.Count == 0
-                ? "Depict an unoccupied environment. Create an original image without text, watermarks or signatures."
-                : "Create an original illustration without text, watermarks or signatures.");
+                ? "Keep the scene unoccupied. Keep the image free of text, watermarks or signatures."
+                : "Keep the image free of text, watermarks or signatures.");
         }
 
         foreach (var relation in relations.Where(relation => !relation.Conflicted))
@@ -123,6 +135,8 @@ public sealed partial class SceneComposer(SceneSelections selections, SceneCatal
             effectiveRelations.Where(row => row.Value.Response is { Conflicted: false })
                 .ToDictionary(row => row.Key, row => row.Value.Response!.Id));
     }
+
+    static string ActorLine(string label, string text) => text.Length == 0 ? "" : $"{label}: {text.TrimEnd('.')}.";
 
     void CheckLegacySource(LegacyScene? legacy, List<SceneIssue> issues)
     {
@@ -152,56 +166,6 @@ public sealed partial class SceneComposer(SceneSelections selections, SceneCatal
         var selected = selections.ForScene(draft, problems);
         issues.AddRange(problems.Select(detail => new SceneIssue(SceneIssueKind.Invalid, "scene", detail)));
         return selected;
-    }
-
-    string ComposeScene(SceneDraft draft, Selection scene, Dictionary<string, string> labels,
-        HashSet<string> effectiveRelations, HashSet<string> fields, List<SceneIssue> issues)
-    {
-        string Expand(string text, int depth) => References().Replace(text, match =>
-            depth > 8 ? "" : Field(match.Groups["field"].Value, depth + 1));
-        string Field(string field, int depth)
-        {
-            if (!catalog.FieldScopes.TryGetValue(field, out var scope) || scope != "scene")
-            {
-                issues.Add(new(SceneIssueKind.Invalid, field, "A scene template references a non-scene field."));
-                return "";
-            }
-            fields.Add(field);
-            if (field == "sceneAccentColor")
-            {
-                var value = draft.Scene.Attributes.TryGetValue(field, out var raw) && raw.ValueKind == JsonValueKind.String
-                    ? raw.GetString() : null;
-                var colors = selections.Engine.Catalog.Lists.GetValueOrDefault("colors");
-                if (value is null) return "a neutral color";
-                if (ColorWords.IsHex(value)) return ColorWords.Phrase(value);
-                if (colors?.FirstOrDefault(row => row.Id == value) is { } color) return color.En;
-                issues.Add(new(SceneIssueKind.Invalid, field, $"Unknown scene color '{value}'."));
-                return "";
-            }
-            var background = scene.Values.GetValueOrDefault("background");
-            if (catalog.BackgroundFields.TryGetValue(field, out var backgrounds))
-                return background is not null && backgrounds.Contains(background) ? selections.Engine.OptionText(field, scene) : "";
-            var id = scene.Values.GetValueOrDefault(field);
-            if (id is null || !catalog.SceneContext.TryGetValue(field, out var variants) || !variants.TryGetValue(id, out var variant))
-            {
-                issues.Add(new(SceneIssueKind.Inactive, field, $"'{id}' has no contextual scene text."));
-                return "";
-            }
-            if (variant.ValueKind == JsonValueKind.String) return Expand(variant.GetString()!, depth);
-            var text = variant.GetProperty("text").GetString()!;
-            var target = draft.Scene.Targets.GetValueOrDefault(field);
-            var targetKind = variant.GetProperty("target").GetString();
-            if (targetKind == "character" && target is { Kind: "character", Id: { } characterId } && labels.TryGetValue(characterId, out var label))
-                return $"{label}: {Expand(text, depth)}";
-            if (targetKind == "interaction" && target is { Kind: "interaction", Id: { } relationId } &&
-                effectiveRelations.Contains(relationId) &&
-                draft.Interactions.FirstOrDefault(r => r.Id == relationId) is { } relation &&
-                labels.TryGetValue(relation.SourceId, out var from) && labels.TryGetValue(relation.TargetId, out var to))
-                return $"{from} to {to}: {Expand(text, depth)}";
-            issues.Add(new(SceneIssueKind.Inactive, field, $"'{id}' requires an explicit active {targetKind} target."));
-            return "";
-        }
-        return PromptEngine.Tidy(Expand(SceneTemplate, 0));
     }
 
     static bool Requires(SceneDefinition definition, Dictionary<string, string[]> rules, CharacterDraft actor,

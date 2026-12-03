@@ -4,13 +4,14 @@ using CatgirlStudio.Core;
 
 internal static class Expansion25Checks
 {
-    public static void Run(PromptEngine engine, string data, List<string> problems, string? output)
+    public static void Run(PromptEngine engine, string data, List<string> problems, string? output, string? contextReport)
     {
         var filenames = new[] { "catalog.json", "outfits.json", "prefabs.json", "scene25.json" };
         var hashes = filenames.ToDictionary(file => file,
             file => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(data, file)))));
         var vocabulary = SceneCatalog.Load(File.ReadAllBytes(Path.Combine(data, "scene25.json")), engine.Catalog);
         var composer = new SceneComposer(new SceneSelections(engine), vocabulary, SceneCatalog.Reference(hashes));
+        ContextCoverageChecks.Run(engine, composer, problems, contextReport);
         var draft = composer.New();
         var a = draft.ActiveCharacterIds.Single();
         var first = draft.Characters[a];
@@ -73,7 +74,8 @@ internal static class Expansion25Checks
 
         draft.SetActive([]);
         var zero = composer.Build(draft);
-        Check("ui-00 strict scene only", zero.Text.Contains("White sand beach") && zero.Text.Contains("Warm golden light") &&
+        Check("ui-00 strict scene only", zero.Text.Contains("wide white-sand beach with turquoise water and a clean open horizon") &&
+            zero.Text.Contains("low warm golden sunlight with a soft edge light") &&
             !zero.Text.Contains("Participant") && !zero.Text.Contains("Pose:") && !zero.Text.Contains("She wears") &&
             !zero.Text.Contains("portrait distance") && zero.References.Count == 0);
         Check("ui-01 audited reach and unsupported target", zero.SceneFields.Contains("beachProps") &&

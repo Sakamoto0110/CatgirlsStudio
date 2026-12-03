@@ -361,15 +361,17 @@ internal sealed class SceneWindow : Window
         if (draft.ActiveCharacterIds.Count == 0) return;
         foreach (var field in new[] { "focus", "camera", "format" })
         {
-            var options = new List<Choice> { new(null, "A cena") };
+            var options = new List<Choice> { new(null, "Automático"), new("scene", "Somente o ambiente") };
             options.AddRange(Participants(draft.ActiveCharacterIds).Select(x => new Choice("c:" + x.Id, x.Label)));
             options.AddRange(draft.Interactions.Where(r => draft.ActiveCharacterIds.Contains(r.SourceId) &&
                 draft.ActiveCharacterIds.Contains(r.TargetId)).Select(r => new Choice("i:" + r.Id, $"{DisplayName(r.SourceId)} → {DisplayName(r.TargetId)}")));
             var target = draft.Scene.Targets.GetValueOrDefault(field);
-            var current = target?.Id is { } id ? (target.Kind == "character" ? "c:" : "i:") + id : null;
+            var current = target is { Kind: "scene" } ? "scene" :
+                target?.Id is { } id ? (target.Kind == "character" ? "c:" : "i:") + id : null;
             sceneExtra.Children.Add(Row("Alvo · " + composer.Selections.Engine.Catalog.Vars[field].Label, Pick(options, current, value =>
             {
                 if (value is null) draft.Scene.Targets.Remove(field);
+                else if (value == "scene") draft.Scene.Targets[field] = new("scene");
                 else draft.Scene.Targets[field] = new(value[0] == 'c' ? "character" : "interaction", value[2..]);
                 Changed();
             })));
@@ -392,7 +394,7 @@ internal sealed class SceneWindow : Window
             });
         };
         characterExtra.Children.Add(Row("Alias", alias));
-        characterExtra.Children.Add(Row("Pose individual", Pick(
+        characterExtra.Children.Add(Row("Preset do personagem", Pick(
             composer.Selections.Engine.Catalog.Prefabs.Select(p => new Choice(p.Id, p.Name)), actor.Pose?.PrefabId, id =>
             {
                 if (id is null) return;

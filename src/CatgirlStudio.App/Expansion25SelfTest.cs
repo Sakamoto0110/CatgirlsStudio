@@ -75,8 +75,22 @@ internal static class Expansion25SelfTest
             scene.Draft.Interactions.Single().RetainedResponses?["wave-to"].TypeId == "wave-back");
         scene.Draft.Interactions.Clear();
 
-        scene.Draft.Scene.Attributes["background"] = JsonSerializer.SerializeToElement("exp2-beach-white");
         scene.Open(scene.Draft);
+        void ChooseCatalog(string id)
+        {
+            var picker = Walk<ComboBox>(scene).Single(control => control.Items.OfType<ComboBoxItem>()
+                .Any(item => item.Tag is OptionDef option && option.Id == id));
+            picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item => item.Tag is OptionDef option && option.Id == id);
+        }
+        ChooseCatalog("exp2-beach-black");
+        ChooseCatalog("exp2-light-golden");
+        ChooseCatalog("exp2-rose-noir");
+        const string landscape = "black volcanic sand beach with contrasting pale surf and distant cliffs";
+        const string lighting = "low warm golden sunlight";
+        const string palette = "dusty rose, charcoal and restrained warm accents";
+        Check("context pickers feed the two-participant preview", scene.Composition.Text.Contains(landscape, StringComparison.Ordinal) &&
+            scene.Composition.Text.Contains(lighting, StringComparison.Ordinal) &&
+            scene.Composition.Text.Contains(palette, StringComparison.Ordinal));
         scene.Enqueue();
         var waiting = scene.Queue.Jobs.Single();
         var serialized = waiting.Scene!.Document;
@@ -93,7 +107,8 @@ internal static class Expansion25SelfTest
         var saved = waiting.Image;
         Check("ui-19 fake generation saved original scene", saved is not null &&
             saved.Meta["sceneDraft"]?["activeCharacterIds"]?.AsArray().Count == 2 &&
-            saved.Prompt.Contains("White sand beach", StringComparison.Ordinal));
+            saved.Prompt.Contains(landscape, StringComparison.Ordinal) && saved.Prompt.Contains(lighting, StringComparison.Ordinal) &&
+            saved.Prompt.Contains(palette, StringComparison.Ordinal));
 
         Count(2);
         var reference = main.Studio.Gen.Store.Recent(10).First();

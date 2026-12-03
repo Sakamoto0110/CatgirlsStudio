@@ -35,13 +35,15 @@ authored by 2.5-A. The scene catalog reference is
 It covers all four files. Studio and Explorer exchange the scene document
 with that reference. Explorer owns the instance projection and CSP.
 
-Some existing options lack 2.5 contextual text in the supplied catalog.
-The Studio preserves and diagnoses those selections. Zero-character
-composition uses the supplied scene variants and skips character
-instructions. For a new scene, a subject-specific global field is applied
-only when its explicit target is effective. The scene preset affordance
-applies only global defaults. Automatic role insertion from Explorer
-presets is outside the Studio UI.
+The 2.5 compositor adapts canonical catalog text to the active character
+count. Subject-aware controls default to the active cast and can target the
+environment, a participant or an effective interaction. Selections with
+unmet applicability rules stay in the scene document and show a reason in
+the preview. The scene preset affordance applies global defaults. Automatic
+role insertion from Explorer presets is outside the Studio UI.
+
+See the [context coverage and semantic audit](scene-2.5-context-coverage.md)
+for the measured counts, composition rules and offline replay commands.
 
 The current transport supports one reference attached to one active
 character. Studio blocks a multi-character request with an identity

@@ -149,16 +149,38 @@ Applying the preset in Studio switches to **Pronta** if the outfit is unlocked.
 The outfit lock retains the current mode and garment selections across pose
 changes and restarts. Scene and identity locks protect their own defaults.
 
-## Expansion 02 snapshot
+## Cumulative Expansion 01 and 02 snapshot
 
 Studio embeds the three files from [data](../data). Use those same UTF-8, LF
-bytes for the Graph Explorer handoff. The Studio base was commit
+bytes for the Graph Explorer handoff.
+
+The Expansion 01 source ZIP has SHA-256
+`b52324cf0633d1c82ef80c632d230ad36cb423ebf1800375c1efc7f944444f26`.
+Its manifest identified 104 entries missing from Studio commit `793f99b`.
+The cumulative snapshot adds 36 backgrounds, 16 idle poses, 16 expressions,
+six gaze options, six vibes, 24 presets and their **Editorial e glamour**
+category. The merge preserved existing records, defaults and relative order.
+The result has 104 presets, 257 garments, 45 catalog variables and 23
+garment properties.
+
+| File | Cumulative SHA-256 |
+| --- | --- |
+| `catalog.json` | `1505bcba08774eb78c97be9f8f41ffd0530fca146d6132a0bea47c132640f38e` |
+| `outfits.json` | `1f69509f9a00d2df3870ea3147382e308f6dabcfbc784516a2f37ab64df19ebd` |
+| `prefabs.json` | `5dfaf8ddd373ec837a3b67fc1dbe265cebe70b13b456a19e4e3254414299538a` |
+
+The only difference from the Expansion 02 package's historical cumulative
+candidate is the later Studio house-style note retained in `catalog.json`.
+
+### Expansion 02 integration history
+
+The Studio base was commit
 `472377504998365a8b514754806969d0d0e57953` with 44 presets. Applying the
 Expansion 02 patch by ID added 36 presets, 52 garments, three scene variables
-and six garment properties. The result has 80 presets, 257 garments,
+and six garment properties. That intermediate snapshot had 80 presets, 257 garments,
 45 catalog variables and 23 garment properties.
 
-| File | Base SHA-256 | Final SHA-256 |
+| File | Base SHA-256 | Expansion 02 intermediate SHA-256 |
 | --- | --- | --- |
 | `catalog.json` | `06e26567f7c3d1a00b6b7784383b38071120ebf87cbd6fe50b56fc82f03fbddf` | `3e1181721c5236faf4867e7a345c8cfc37c4958f39ab405dcc08cb0f4221684d` |
 | `outfits.json` | `2483fc6513aed7a2998b4be25e4d88f0b447eee634d298a8e378dace4c9154e2` | `1f69509f9a00d2df3870ea3147382e308f6dabcfbc784516a2f37ab64df19ebd` |

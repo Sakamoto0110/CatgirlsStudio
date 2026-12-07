@@ -13,3 +13,6 @@ publish/
 
 # Visual Studio cache
 .vs/
+
+# Local screenshots of the app, kept only on this machine
+/evidence/

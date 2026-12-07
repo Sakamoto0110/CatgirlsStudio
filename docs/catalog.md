@@ -152,7 +152,7 @@ changes and restarts. Scene and identity locks protect their own defaults.
 ## Cumulative Expansion 01 and 02 snapshot
 
 Studio embeds the three files from [data](../data). Use those same UTF-8, LF
-bytes for the Graph Explorer handoff.
+bytes for the Catgirls Calibrator handoff.
 
 The Expansion 01 source ZIP has SHA-256
 `b52324cf0633d1c82ef80c632d230ad36cb423ebf1800375c1efc7f944444f26`.

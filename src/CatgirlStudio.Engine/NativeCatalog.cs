@@ -4,12 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace CatgirlStudio.GraphEngine;
+namespace CatgirlStudio.Engine;
 
 public sealed record NativeIdentity(string Path, string Version, uint AbiVersion, string Sha256);
 
-public sealed class GraphEngineException(string operation, uint status, string detail)
-    : InvalidOperationException($"Graph Engine {operation} failed (status {status}): {detail}")
+public sealed class CatgirlEngineException(string operation, uint status, string detail)
+    : InvalidOperationException($"Catgirl Engine {operation} failed (status {status}): {detail}")
 {
     public uint Status => status;
 }
@@ -32,14 +32,14 @@ public sealed unsafe class NativeCatalog : IDisposable
         ReadOnlySpan<byte> manifest, ReadOnlySpan<byte> graph, ReadOnlySpan<byte> rules)
     {
         if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
-            throw new PlatformNotSupportedException("The Graph Engine SDK requires a Windows x64 process.");
+            throw new PlatformNotSupportedException("The Catgirl Engine SDK requires a Windows x64 process.");
 
         var path = Path.GetFullPath(libraryPath);
         // Keep the measured file locked against writes and replacement until Windows maps it.
         using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var hash = Convert.ToHexStringLower(SHA256.HashData(file));
         if (!string.Equals(hash, librarySha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException($"Graph Engine DLL hash mismatch for '{path}': expected {librarySha256}, found {hash}.");
+            throw new InvalidDataException($"Catgirl Engine DLL hash mismatch for '{path}': expected {librarySha256}, found {hash}.");
 
         var module = NativeLibrary.Load(path);
         nint nativeCatalog = 0;
@@ -49,14 +49,14 @@ public sealed unsafe class NativeCatalog : IDisposable
             using var process = Process.GetCurrentProcess();
             var loadedPath = process.Modules.Cast<ProcessModule>().Single(entry => entry.BaseAddress == module).FileName;
             if (!string.Equals(path, loadedPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"Graph Engine loaded '{loadedPath}' instead of '{path}'.");
+                throw new InvalidDataException($"Catgirl Engine loaded '{loadedPath}' instead of '{path}'.");
 
             var abiVersion = ((delegate* unmanaged[Cdecl]<uint>)NativeLibrary.GetExport(module, "cge_v1_abi_version"))();
             if (abiVersion != SupportedAbi)
-                throw new InvalidDataException($"Graph Engine ABI {abiVersion} is incompatible with ABI {SupportedAbi}.");
+                throw new InvalidDataException($"Catgirl Engine ABI {abiVersion} is incompatible with ABI {SupportedAbi}.");
             var actualVersion = Decode(((delegate* unmanaged[Cdecl]<Utf8View>)NativeLibrary.GetExport(module, "cge_v1_version"))());
             if (actualVersion != version)
-                throw new InvalidDataException($"Graph Engine version {actualVersion} differs from the SDK version {version}.");
+                throw new InvalidDataException($"Catgirl Engine version {actualVersion} differs from the SDK version {version}.");
 
             api = new NativeApi(module);
             fixed (byte* manifestBytes = manifest, graphBytes = graph, ruleBytes = rules)
@@ -65,7 +65,7 @@ public sealed unsafe class NativeCatalog : IDisposable
                     new(ruleBytes, rules.Length), out nativeCatalog, out var error);
                 api.Check("catalog open", status, error);
             }
-            if (nativeCatalog == 0) throw new InvalidDataException("Graph Engine returned an empty catalog handle.");
+            if (nativeCatalog == 0) throw new InvalidDataException("Catgirl Engine returned an empty catalog handle.");
             var identity = new NativeIdentity(loadedPath, actualVersion, abiVersion, hash);
             var handle = new CatalogHandle(nativeCatalog, module, api);
             nativeCatalog = 0;
@@ -204,7 +204,7 @@ public sealed unsafe class NativeCatalog : IDisposable
             try
             {
                 if (status != 0)
-                    throw new GraphEngineException(operation, status, error == 0 ? "No diagnostic was returned." : Decode(bufferView(error)));
+                    throw new CatgirlEngineException(operation, status, error == 0 ? "No diagnostic was returned." : Decode(bufferView(error)));
             }
             finally { if (error != 0) bufferRelease(error); }
         }
@@ -214,7 +214,7 @@ public sealed unsafe class NativeCatalog : IDisposable
             try
             {
                 Check(operation, status, error);
-                if (result == 0) throw new InvalidDataException($"Graph Engine {operation} returned an empty result handle.");
+                if (result == 0) throw new InvalidDataException($"Catgirl Engine {operation} returned an empty result handle.");
                 // JsonDocument retains its UTF-8 input beyond the lifetime of the native buffer.
                 return JsonDocument.Parse(Bytes(bufferView(result)).ToArray());
             }

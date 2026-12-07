@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
 internal static class WeightedReplay
 {
@@ -21,7 +21,7 @@ internal static class WeightedReplay
 
         try
         {
-            using var engine = PackagedGraphEngine.Open(files, Path.Combine(AppContext.BaseDirectory, "graph-engine"));
+            using var engine = PackagedCatgirlEngine.Open(files, Path.Combine(AppContext.BaseDirectory, "catgirl-engine"));
             var bytes = File.ReadAllBytes(input);
             using var source = JsonDocument.Parse(bytes);
             var root = source.RootElement;
@@ -34,7 +34,7 @@ internal static class WeightedReplay
         }
         catch (Exception error)
         {
-            Write(output, new { status = "failed", nativeStatus = (error as GraphEngineException)?.Status, error = error.ToString() });
+            Write(output, new { status = "failed", nativeStatus = (error as CatgirlEngineException)?.Status, error = error.ToString() });
             Console.Error.WriteLine(error.Message);
             return 1;
         }
@@ -149,7 +149,7 @@ internal static class WeightedReplay
             rejectedRevision, rejectedDraftCatalog, rejectedPreferenceCatalog };
     }
 
-    private static object Receipt(PackagedGraphEngine engine, JsonElement receipt)
+    private static object Receipt(PackagedCatgirlEngine engine, JsonElement receipt)
     {
         Require(receipt.GetProperty("schemaVersion").GetString() == "catgirl.studio-weighted-replay/1" &&
             receipt.GetProperty("sdkId").GetString() == engine.Identity.SdkId &&
@@ -188,7 +188,7 @@ internal static class WeightedReplay
     private static object Reject(Func<JsonElement> call, uint status)
     {
         try { call(); }
-        catch (GraphEngineException error) when (error.Status == status)
+        catch (CatgirlEngineException error) when (error.Status == status)
         {
             return new { error.Status, error.Message };
         }

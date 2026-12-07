@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 using CatgirlStudio.App.Studio;
 using CatgirlStudio.App.Theme;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
 namespace CatgirlStudio.App;
 
@@ -26,14 +26,14 @@ internal static class AppPaths
 ///   --accent #RRGGBB                     try another accent color (the default is in Theme.xaml)
 ///   --screenshot FILE                    save a picture of the window once it is shown, then quit
 ///   --fake --selftest FILE               walk the main flow and write what happened to FILE (+ FILE.png)
-///   --fake --graph-engine-report FILE    exercise native scene rules and report the loaded SDK identity
+///   --fake --catgirl-engine-report FILE    exercise native scene rules and report the loaded SDK identity
 ///   --fake --weighted-scene-report FILE --weighted-pilot FILE    test weighted scene authoring without showing a window
 ///   --layout-report FILE                 render and exercise the workbench offscreen with disposable state
 ///   --workflow-report FILE               verify upscaling, output folders and toolbar interaction offscreen
 /// </summary>
 public partial class App : Application
 {
-    private PackagedGraphEngine? graphEngine;
+    private PackagedCatgirlEngine? catgirlEngine;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -67,9 +67,9 @@ public partial class App : Application
     {
         var files = new[] { "catalog.json", "outfits.json", "prefabs.json", "scene25.json" }
             .ToDictionary(file => file, Resource);
-        var graphReport = Arg(args, "--graph-engine-report");
+        var graphReport = Arg(args, "--catgirl-engine-report");
         if (graphReport is not null && (!SimulationRequested(args) || Arg(args, "--data") is null))
-            throw new ArgumentException("--graph-engine-report requires --simulate and a disposable --data directory.");
+            throw new ArgumentException("--catgirl-engine-report requires --simulate and a disposable --data directory.");
         var checkpointReport = Arg(args, "--checkpoint-report");
         var (api, localEnabled) = ImageTransports(args);
         LocalGeneration.Enabled = localEnabled;
@@ -77,26 +77,26 @@ public partial class App : Application
         if (IsProtectedPath(AppPaths.Data) || output is not null && IsProtectedPath(output))
             throw new InvalidOperationException("Use experimental paths outside the stable Studio folders.");
         var cache = Arg(args, "--data") is not null
-            ? Path.Combine(AppPaths.Data, "graph-engine")
+            ? Path.Combine(AppPaths.Data, "catgirl-engine")
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CatgirlStudio-2.5", "graph-engine");
-        graphEngine = PackagedGraphEngine.Open(files, cache);
+                "CatgirlStudio-2.5", "catgirl-engine");
+        catgirlEngine = PackagedCatgirlEngine.Open(files, cache);
         var catalog = Catalog.Load(Decode(files["catalog.json"]), Decode(files["prefabs.json"]));
-        var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]), graphEngine.Studio);
-        StudioNpcBridge.Configure(catalog, graphEngine.Studio, outfit.GraphModel);
-        var engine = new PromptEngine(catalog, outfit, graphEngine.Studio);
+        var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]), catgirlEngine.Studio);
+        StudioNpcBridge.Configure(catalog, catgirlEngine.Studio, outfit.GraphModel);
+        var engine = new PromptEngine(catalog, outfit, catgirlEngine.Studio);
         var shared = SceneCatalog.Load(files["scene25.json"], catalog, engine.SelectionRules);
-        var reference = graphEngine.Identity.CatalogRef;
-        var composer = new SceneComposer(new SceneSelections(engine, graphEngine.Studio), shared, reference, graphEngine.Studio);
+        var reference = catgirlEngine.Identity.CatalogRef;
+        var composer = new SceneComposer(new SceneSelections(engine, catgirlEngine.Studio), shared, reference, catgirlEngine.Studio);
         var store = ImageStore.Open(AppPaths.Data, output);
         if (weightedReport is not null)
         {
-            WeightedSceneSelfTest.Run(weightedReport, Arg(args, "--weighted-pilot")!, composer, new Generation(api, store), graphEngine);
+            WeightedSceneSelfTest.Run(weightedReport, Arg(args, "--weighted-pilot")!, composer, new Generation(api, store), catgirlEngine);
             Shutdown(0);
             return;
         }
 
-        var dice = new GraphDice(composer, graphEngine.Weighted, Resource("weights-v4.json"));
+        var dice = new GraphDice(composer, catgirlEngine.Weighted, Resource("weights-v4.json"));
         if (Arg(args, "--workflow-report") is { } workflowReport)
         {
             if (Arg(args, "--data") is null || output is null || File.Exists(workflowReport) ||
@@ -104,7 +104,7 @@ public partial class App : Application
                 throw new ArgumentException("A workflow report requires fresh --data, --out and report paths.");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(async () =>
-                Shutdown(await StudioWorkflowSelfTest.Run(workflowReport, engine, dice, store, composer, graphEngine.Weighted)));
+                Shutdown(await StudioWorkflowSelfTest.Run(workflowReport, engine, dice, store, composer, catgirlEngine.Weighted)));
             return;
         }
         if (Arg(args, "--layout-report") is { } layoutReport)
@@ -113,7 +113,7 @@ public partial class App : Application
                 throw new ArgumentException("A layout report requires --data, --out and a new report path.");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(() => Shutdown(WorkbenchLayoutTest.Run(layoutReport,
-                () => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer, graphEngine.Weighted))));
+                () => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer, catgirlEngine.Weighted))));
             return;
         }
         if (checkpointReport is { } reportPath)
@@ -124,12 +124,12 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(async () =>
             {
-                var result = await CheckpointTest.Run(reportPath, engine, dice, store, composer, graphEngine.Weighted, localEnabled);
+                var result = await CheckpointTest.Run(reportPath, engine, dice, store, composer, catgirlEngine.Weighted, localEnabled);
                 Shutdown(result);
             });
             return;
         }
-        var window = new MainWindow(new Workbench(engine, dice: dice), api, store, composer, graphEngine.Weighted);
+        var window = new MainWindow(new Workbench(engine, dice: dice), api, store, composer, catgirlEngine.Weighted);
         MainWindow = window;
         // the batch window only hides when closed, so the app ends with the main window
         ShutdownMode = ShutdownMode.OnMainWindowClose;
@@ -139,7 +139,7 @@ public partial class App : Application
         if (Arg(args, "--selftest") is { } report && api.Fake)
             window.ContentRendered += async (_, _) => await SelfTest.Run(window, report);
         if (graphReport is not null)
-            window.ContentRendered += (_, _) => Shutdown(GraphEngineSelfTest.Run(window, composer, graphEngine!, graphReport));
+            window.ContentRendered += (_, _) => Shutdown(CatgirlEngineSelfTest.Run(window, composer, catgirlEngine!, graphReport));
         if (args.Contains("--scenes"))
             window.ContentRendered += (_, _) => window.ShowScenes();
         window.Show();
@@ -158,7 +158,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         LocalGeneration.Shutdown();
-        graphEngine?.Dispose();
+        catgirlEngine?.Dispose();
         base.OnExit(e);
     }
 

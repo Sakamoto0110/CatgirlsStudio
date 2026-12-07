@@ -1,7 +1,7 @@
 using System.Text.Json;
 using CatgirlStudio.Core;
 
-namespace CatgirlStudio.GraphEngine;
+namespace CatgirlStudio.Engine;
 
 internal sealed class StudioGraphTransport(NativeCatalog catalog) : IStudioGraphTransport
 {

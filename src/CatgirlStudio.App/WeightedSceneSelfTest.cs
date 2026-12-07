@@ -5,13 +5,13 @@ using System.Text.Json.Nodes;
 using CatgirlStudio.App.Studio;
 using CatgirlStudio.App.Views;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
 namespace CatgirlStudio.App;
 
 internal static class WeightedSceneSelfTest
 {
-    public static void Run(string report, string pilot, SceneComposer composer, Generation generation, PackagedGraphEngine engine)
+    public static void Run(string report, string pilot, SceneComposer composer, Generation generation, PackagedCatgirlEngine engine)
     {
         Check(generation.Api.Fake, "The desktop check requires fake image transport.");
         using var artifact = JsonDocument.Parse(File.ReadAllBytes(pilot));

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 using Jint;
 
 // Checks the app's catalog (data/catalog.json, prefabs.json, outfits.json).
@@ -53,10 +53,10 @@ foreach (var (file, json, sections) in new[] { ("catalog.json", catalogJson, new
 }
 
 var catalog = Catalog.Load(catalogJson, prefabsJson);
-using var graphEngine = PackagedGraphEngine.Open(files, Path.Combine(AppContext.BaseDirectory, "graph-engine"));
-var outfit = new OutfitEngine(catalog, outfitsJson, graphEngine.Studio);
-StudioNpcBridge.Configure(catalog, graphEngine.Studio, outfit.GraphModel);
-var engine = new PromptEngine(catalog, outfit, graphEngine.Studio);
+using var catgirlEngine = PackagedCatgirlEngine.Open(files, Path.Combine(AppContext.BaseDirectory, "catgirl-engine"));
+var outfit = new OutfitEngine(catalog, outfitsJson, catgirlEngine.Studio);
+StudioNpcBridge.Configure(catalog, catgirlEngine.Studio, outfit.GraphModel);
+var engine = new PromptEngine(catalog, outfit, catgirlEngine.Studio);
 // spacing and placeholder leftovers, and "a" before a vowel ("a oversized"), which the outfit engine settles
 const string propToken = @"\{([A-Za-z][A-Za-z0-9_]*)\}";
 var glitch = new Regex(@"\s[.,]|\.\.|,,|, ,| {2}|\b(?:and|with)[.,]||\{\{|" + propToken + @"|\ba [aeioAEIO]\w");
@@ -276,7 +276,7 @@ var replayPlan = Array.IndexOf(args, "--replay-plan");
 var historicalBatch = Array.IndexOf(args, "--historical-batch");
 var consolidationOracle = Array.IndexOf(args, "--consolidation-oracle");
 var consolidationReport = Array.IndexOf(args, "--consolidation-report");
-Expansion25Checks.Run(engine, files, graphEngine, problems,
+Expansion25Checks.Run(engine, files, catgirlEngine, problems,
     sceneEvidence >= 0 && sceneEvidence + 1 < args.Length ? args[sceneEvidence + 1] : null,
     contextEvidence >= 0 && contextEvidence + 1 < args.Length ? args[contextEvidence + 1] : null,
     replayPlan >= 0 && replayPlan + 1 < args.Length ? args[replayPlan + 1] : null,

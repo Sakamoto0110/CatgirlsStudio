@@ -41,7 +41,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CatgirlStudio.Core\CatgirlStudio.Core.csproj" />
-    <ProjectReference Include="..\CatgirlStudio.GraphEngine\CatgirlStudio.GraphEngine.csproj" />
+    <ProjectReference Include="..\CatgirlStudio.Engine\CatgirlStudio.Engine.csproj" />
   </ItemGroup>
 
   <Target Name="CopyBundledRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">

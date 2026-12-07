@@ -29,10 +29,11 @@ Extract a ZIP and run `CatgirlStudio.exe`. Each ZIP has a matching SHA-256 file.
 - `CatGirlStudio-win-x64-self-contained.zip` includes the .NET Desktop Runtime.
 - `CatGirlStudio-win-x64.zip` is smaller and uses the installed .NET 10 Desktop Runtime.
 
-Build on Windows with the .NET 10 SDK. The build uses CatgirlGraphEngine
-0.1.0.2 (ABI 1) and catalog 2.5.2 from the workspace's `SDKs/CatgirlGraphEngine`
-directory. For a different installation, pass
-`-p:GraphEngineSdkRoot=<directory containing 0.1.0.2 and catalogs>`.
+Build on Windows with the .NET 10 SDK. The build uses CatgirlEngine
+0.2.0.0 (ABI 1) and catalog 2.5.2 from the workspace's `SDKs/CatgirlEngine`
+directory. Up to 0.1.0.5 the Engine was published as CatgirlGraphEngine. For a
+different installation, pass
+`-p:CatgirlEngineSdkRoot=<directory containing 0.2.0.0 and catalogs>`.
 Both variants embed the native DLL, catalog data, and app icon.
 
 The scene editor supports opt-in [weighted selection](docs/weighted-scenes.md)

@@ -1,11 +1,11 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
 internal static class Expansion25Checks
 {
-    public static void Run(PromptEngine engine, IReadOnlyDictionary<string, byte[]> files, PackagedGraphEngine native,
+    public static void Run(PromptEngine engine, IReadOnlyDictionary<string, byte[]> files, PackagedCatgirlEngine native,
         List<string> problems, string? output, string? contextReport, string? replayPlan,
         string? historicalBatch, string? consolidationOracle, string? consolidationReport)
     {
@@ -14,7 +14,7 @@ internal static class Expansion25Checks
         var reference = SceneCatalog.Reference(hashes);
         var selections = new SceneSelections(engine, native.Studio);
         var composer = new SceneComposer(selections, vocabulary, reference, native.Studio);
-        GraphEngineChecks.Run(composer, native, problems, historicalBatch);
+        CatgirlEngineChecks.Run(composer, native, problems, historicalBatch);
         if (consolidationOracle is not null)
             StudioDifferentialChecks.Run(composer, consolidationOracle, consolidationReport, problems);
         ContextCoverageChecks.Run(engine, composer, problems, contextReport);

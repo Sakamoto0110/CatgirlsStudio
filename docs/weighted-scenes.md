@@ -14,7 +14,7 @@ checks both hashes. Experimental conditional rules are excluded.
 
 For each candidate the workbench applies pose defaults or the proposed
 field value, finds the graph endpoints reached by the prompt, and sends
-the active ratings to Graph Engine operation 12. It scores each resulting
+the active ratings to Catgirl Engine operation 12. It scores each resulting
 draft independently. Studio pools the native scores and temperature in a
 single stabilized softmax draw, including domains larger than 64. Multi-select
 fields use 16 slot-aware proposals, with duplicates retaining their frequency.
@@ -34,8 +34,8 @@ then choose **Roll scene** to apply a seeded draw. The prompt preview and the
 scene queue use the resulting scene. Every roll requires this explicit action.
 
 The request follows the Engine ABI contract in the SDK at
-`share/doc/CatgirlGraphEngine/weighted-selection.md`. The workspace source
-is `CatgirlGraphEngine/docs/weighted-selection.md`.
+`share/doc/CatgirlEngine/weighted-selection.md`. The workspace source
+is `CatgirlEngine/docs/weighted-selection.md`.
 Supply `alternatives` with canonical assignments and optionally include
 `preferences` and the matching `preferenceRevision`. Alternatives must cover
 the same owner and axis slots. The request can offer scalar attributes, a
@@ -63,11 +63,11 @@ exports, favorites and image sidecars already carry the scene document.
 ## Offline replay
 
 Run from a Studio checkout inside the workspace on Windows x64. The default
-build uses the workspace SDK 0.1.0.2, ABI 1, and catalog 2.5.2.
+build uses the workspace SDK 0.2.0.0, ABI 1, and catalog 2.5.2.
 
 ```powershell
 $workspace = (Get-Location).Path
-while ($workspace -and -not (Test-Path (Join-Path $workspace 'SDKs/CatgirlGraphEngine'))) {
+while ($workspace -and -not (Test-Path (Join-Path $workspace 'SDKs/CatgirlEngine'))) {
   $workspace = Split-Path $workspace -Parent
 }
 if (-not $workspace) { throw 'Run from a Studio checkout inside the workspace.' }

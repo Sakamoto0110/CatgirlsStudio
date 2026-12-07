@@ -5,15 +5,15 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 # the nearest folder above the checkout that holds the shared SDKs, at any checkout depth
-workspace = next((p for p in root.parents if (p / "SDKs/CatgirlGraphEngine").is_dir()), None)
+workspace = next((p for p in root.parents if (p / "SDKs/CatgirlEngine").is_dir()), None)
 if workspace is None:
-    raise FileNotFoundError("SDKs/CatgirlGraphEngine was not found above " + str(root))
+    raise FileNotFoundError("SDKs/CatgirlEngine was not found above " + str(root))
 source = workspace / ".local/Pilot/v4/Judge/accepted.jsonl"
 data = source.read_bytes()
 sha = hashlib.sha256(data).hexdigest()
 if sha != "f841e46e4c9efa33d001314e73b557b4b51b6e0b30f8ef747c8b4a3fbe099b08":
     raise ValueError("Review any new table before updating this checkpoint")
-graph = (workspace / "SDKs/CatgirlGraphEngine/catalogs/2.5.2/graph.json").read_bytes()
+graph = (workspace / "SDKs/CatgirlEngine/catalogs/2.5.2/graph.json").read_bytes()
 if hashlib.sha256(graph).hexdigest() != "f78e0f5957de25d7d0e1db4fe3afce15b13a9954b5dc0b50c0d81b76e06ca614":
     raise ValueError("Unexpected graph revision")
 edges = []

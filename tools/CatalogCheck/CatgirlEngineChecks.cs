@@ -1,11 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
-internal static class GraphEngineChecks
+internal static class CatgirlEngineChecks
 {
-    public static void Run(SceneComposer composer, PackagedGraphEngine engine, List<string> problems, string? historicalBatch)
+    public static void Run(SceneComposer composer, PackagedCatgirlEngine engine, List<string> problems, string? historicalBatch)
     {
         var draft = composer.New();
         var id = draft.ActiveCharacterIds.Single();
@@ -21,7 +21,7 @@ internal static class GraphEngineChecks
         var query = result.RootElement;
         if (query.GetProperty("status").GetString() != "SAT" || !query.GetProperty("countExact").GetBoolean() ||
             query.GetProperty("effectiveCount").GetString() != "1")
-            problems.Add("Graph Engine scoped walk count differs from the 2.5.2 result.");
+            problems.Add("Catgirl Engine scoped walk count differs from the 2.5.2 result.");
 
         composer.SelectAction(draft, id, "read");
         composer.SelectActionComplement(draft, id, "turn-page");
@@ -30,17 +30,17 @@ internal static class GraphEngineChecks
         try
         {
             composer.SelectAction(draft, id, "photograph");
-            problems.Add("Graph Engine accepted a change to a locked action complement.");
+            problems.Add("Catgirl Engine accepted a change to a locked action complement.");
         }
-        catch (GraphEngineException) when (draft.Serialize() == locked) { }
+        catch (CatgirlEngineException) when (draft.Serialize() == locked) { }
         actor.Locks.Clear();
         composer.SelectActionComplement(draft, id, null);
         if (actor.Action?.Action2Id is not null)
-            problems.Add("Graph Engine did not clear the explicitly unset action complement.");
+            problems.Add("Catgirl Engine did not clear the explicitly unset action complement.");
 
         if (historicalBatch is not null)
             VerifyHistorical(composer, historicalBatch, problems);
-        Console.WriteLine($"Graph Engine consumer identity: {JsonSerializer.Serialize(engine.Identity)}");
+        Console.WriteLine($"Catgirl Engine consumer identity: {JsonSerializer.Serialize(engine.Identity)}");
     }
 
     private static void VerifyHistorical(SceneComposer composer, string path, List<string> problems)
@@ -61,18 +61,18 @@ internal static class GraphEngineChecks
             if (draft.CatalogRef != SceneCatalog.Historical252CatalogRef || draft.Serialize() != previous ||
                 !JsonNode.DeepEquals(expected, JsonNode.Parse(updated.Serialize())) ||
                 !ReferenceEquals(composer.UpgradeDraft(updated), updated))
-                problems.Add($"Graph Engine historical catalog rebase failed for {Path.GetFileName(manifest)}.");
+                problems.Add($"Catgirl Engine historical catalog rebase failed for {Path.GetFileName(manifest)}.");
             if (entry.RootElement.GetProperty("rawDraft").GetProperty("catalogRef").GetString() == SceneCatalog.Studio251CatalogRef)
                 olderRaw++;
             count++;
         }
         if (count != 80 || olderRaw != 50)
-            problems.Add($"Graph Engine historical catalog batch expected 80 drafts and found {count}, with {olderRaw} older raw drafts.");
+            problems.Add($"Catgirl Engine historical catalog batch expected 80 drafts and found {count}, with {olderRaw} older raw drafts.");
         var unknown = composer.New();
         unknown.CatalogRef = "sha256:" + new string('f', 64);
         if (!ReferenceEquals(unknown, composer.UpgradeDraft(unknown)) ||
             !composer.Build(unknown).Issues.Any(issue => issue.Kind == SceneIssueKind.Invalid && issue.Scope == "catalogRef"))
-            problems.Add("Graph Engine accepted an unknown catalog reference.");
-        Console.WriteLine($"Graph Engine historical rebase: {count} drafts; {olderRaw} older raw drafts retained in source manifests.");
+            problems.Add("Catgirl Engine accepted an unknown catalog reference.");
+        Console.WriteLine($"Catgirl Engine historical rebase: {count} drafts; {olderRaw} older raw drafts retained in source manifests.");
     }
 }

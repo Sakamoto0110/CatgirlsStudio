@@ -1,13 +1,13 @@
 using System.IO;
 using System.Text.Json;
 using CatgirlStudio.Core;
-using CatgirlStudio.GraphEngine;
+using CatgirlStudio.Engine;
 
 namespace CatgirlStudio.App;
 
-internal static class GraphEngineSelfTest
+internal static class CatgirlEngineSelfTest
 {
-    public static int Run(MainWindow main, SceneComposer composer, PackagedGraphEngine engine, string report)
+    public static int Run(MainWindow main, SceneComposer composer, PackagedCatgirlEngine engine, string report)
     {
         object result;
         var exitCode = 0;

@@ -4,18 +4,18 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using CatgirlStudio.Core;
 
-namespace CatgirlStudio.GraphEngine;
+namespace CatgirlStudio.Engine;
 
 public sealed record GraphPackageIdentity(NativeIdentity Library, string SdkId, string CatalogRef, string GraphSha256,
     IReadOnlyDictionary<string, string> Sources, JsonElement Statistics);
 
-public sealed class PackagedGraphEngine : IDisposable
+public sealed class PackagedCatgirlEngine : IDisposable
 {
-    private const string DllName = "CatgirlGraphEngine.dll";
+    private const string DllName = "CatgirlEngine.dll";
     private const string CatalogRef = "sha256:a910cbc66238b0e4b7bda8e8320a3f7bd7a78934edbba78e98dc6f7d50b44d1c";
     private const string GraphSha256 = "f78e0f5957de25d7d0e1db4fe3afce15b13a9954b5dc0b50c0d81b76e06ca614";
 
-    private PackagedGraphEngine(NativeCatalog catalog, GraphPackageIdentity identity)
+    private PackagedCatgirlEngine(NativeCatalog catalog, GraphPackageIdentity identity)
     {
         Catalog = catalog;
         Identity = identity;
@@ -28,24 +28,24 @@ public sealed class PackagedGraphEngine : IDisposable
     public IStudioGraphTransport Studio { get; }
     public StudioWeightedSelection Weighted { get; }
 
-    public static PackagedGraphEngine Open(IReadOnlyDictionary<string, byte[]> sourceFiles, string runtimeCache)
+    public static PackagedCatgirlEngine Open(IReadOnlyDictionary<string, byte[]> sourceFiles, string runtimeCache)
     {
         using var sdk = JsonDocument.Parse(Resource("sdk.json"));
         var manifest = sdk.RootElement;
-        var sdkVersion = typeof(PackagedGraphEngine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(attribute => attribute.Key == "GraphEngineSdkVersion").Value!;
+        var sdkVersion = typeof(PackagedCatgirlEngine).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(attribute => attribute.Key == "CatgirlEngineSdkVersion").Value!;
         const string runtime = "bin/" + DllName;
         if (manifest.GetProperty("schemaVersion").GetString() != "catgirl.graph-engine-sdk/1" ||
-            manifest.GetProperty("product").GetString() != "CatgirlGraphEngine" ||
+            manifest.GetProperty("product").GetString() != "CatgirlEngine" ||
             manifest.GetProperty("version").GetString() != sdkVersion ||
             manifest.GetProperty("abiVersion").GetUInt32() != 1 ||
             manifest.GetProperty("platform").GetString() != "win-x64" ||
             manifest.GetProperty("configuration").GetString() != "Release" ||
             manifest.GetProperty("runtime").GetString() != runtime)
-            throw new InvalidDataException("Invalid CatgirlGraphEngine SDK manifest.");
+            throw new InvalidDataException("Invalid CatgirlEngine SDK manifest.");
         var sdkId = manifest.GetProperty("sdkId").GetString()!;
         if (sdkId != ManifestId(manifest))
-            throw new InvalidDataException("The Graph Engine SDK manifest identity does not match its contents.");
+            throw new InvalidDataException("The Catgirl Engine SDK manifest identity does not match its contents.");
         var dllHash = manifest.GetProperty("files").GetProperty(runtime).GetString()!;
 
         var sceneManifest = Resource("scene-manifest.json");
@@ -56,11 +56,11 @@ public sealed class PackagedGraphEngine : IDisposable
             dataset.RootElement.GetProperty("catalogRef").GetString() != CatalogRef ||
             files.EnumerateObject().Count() != sourceHashes.Count ||
             sourceHashes.Any(file => files.GetProperty(file.Key).GetString() != file.Value))
-            throw new InvalidDataException("The Graph Engine catalog differs from the four Studio resources.");
+            throw new InvalidDataException("The Catgirl Engine catalog differs from the four Studio resources.");
 
         var graph = Resource("graph.json");
         if (dataset.RootElement.GetProperty("graphSha256").GetString() != GraphSha256 || Hash(graph) != GraphSha256)
-            throw new InvalidDataException("The Graph Engine graph differs from the pinned Studio dataset.");
+            throw new InvalidDataException("The Catgirl Engine graph differs from the pinned Studio dataset.");
         var catalog = NativeCatalog.Open(ExtractRuntime(runtimeCache, dllHash), dllHash, sdkVersion,
             sceneManifest, graph, sourceFiles["scene25.json"]);
         try
@@ -72,10 +72,10 @@ public sealed class PackagedGraphEngine : IDisposable
             if (graphMetadata.GetProperty("catalogRef").GetString() != CatalogRef ||
                 sourceHashes.Any(file => sources.GetProperty(Path.GetFileNameWithoutExtension(file.Key))
                     .GetProperty("sha256").GetString() != file.Value))
-                throw new InvalidDataException("The loaded Graph Engine returned unexpected catalog sources.");
+                throw new InvalidDataException("The loaded Catgirl Engine returned unexpected catalog sources.");
             if (statistics.GetProperty("vertices").GetInt32() != 7387 || statistics.GetProperty("edges").GetInt32() != 13266 ||
                 statistics.GetProperty("dimensions").GetInt32() != 93)
-                throw new InvalidDataException("The loaded Graph Engine returned unexpected catalog statistics.");
+                throw new InvalidDataException("The loaded Catgirl Engine returned unexpected catalog statistics.");
             return new(catalog, new(catalog.Identity, sdkId, CatalogRef, GraphSha256, sourceHashes, statistics.Clone()));
         }
         catch
@@ -95,8 +95,8 @@ public sealed class PackagedGraphEngine : IDisposable
 
     private static byte[] Resource(string name)
     {
-        using var stream = typeof(PackagedGraphEngine).Assembly.GetManifestResourceStream("CatgirlStudio.GraphEngine." + name)
-            ?? throw new InvalidDataException($"Graph Engine resource '{name}' is missing. Build with the packaged SDK.");
+        using var stream = typeof(PackagedCatgirlEngine).Assembly.GetManifestResourceStream("CatgirlStudio.Engine." + name)
+            ?? throw new InvalidDataException($"Catgirl Engine resource '{name}' is missing. Build with the packaged SDK.");
         using var bytes = new MemoryStream();
         stream.CopyTo(bytes);
         return bytes.ToArray();
@@ -105,12 +105,12 @@ public sealed class PackagedGraphEngine : IDisposable
     private static string ExtractRuntime(string cache, string hash)
     {
         if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigitLower))
-            throw new InvalidDataException("Invalid Graph Engine DLL digest in the SDK manifest.");
+            throw new InvalidDataException("Invalid Catgirl Engine DLL digest in the SDK manifest.");
         var folder = Path.GetFullPath(Path.Combine(cache, hash));
         var path = Path.Combine(folder, DllName);
         var bytes = Resource(DllName);
         if (Hash(bytes) != hash)
-            throw new InvalidDataException("The Graph Engine DLL embedded in Studio differs from the SDK manifest.");
+            throw new InvalidDataException("The Catgirl Engine DLL embedded in Studio differs from the SDK manifest.");
         if (File.Exists(path)) return path;
         Directory.CreateDirectory(folder);
         var temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");

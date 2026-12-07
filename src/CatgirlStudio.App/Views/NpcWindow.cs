@@ -350,7 +350,7 @@ internal sealed class NpcWindow : Window
         queue.Finished += Finished;
         wb.Changed += () => { if (IsVisible) RenderBuilder(); };
         studio.CurrentChanged += () => { if (IsVisible) RenderBuilder(); };
-        studio.SettingsChanged += () => { if (IsVisible) { RenderBuilder(); RenderRun(); } };
+        studio.SettingsChanged += () => { if (IsVisible) { RenderBuilder(); RenderRun(); RenderCompare(); } };
         ticker.Tick += (_, _) => { foreach (var t in jobTiles.Values) t.Tick(); if (selectedJob is { State: JobState.Running }) RenderCompare(); };
         IsVisibleChanged += (_, _) =>
         {
@@ -542,7 +542,7 @@ internal sealed class NpcWindow : Window
         if (npc is null) return;
         if (Reference() is { } r) studio.Pick(r);
         else wb.LoadSelection(npc.Look);
-        wb.Lock(wb.Catalog.IdentityVars.Select(v => v.Key));
+        wb.Lock(StudioNpcBridge.For(wb.Catalog).IdentityLocks());
         Say($"{Called()} está no estúdio" + (Reference() is null ? "" : ", com o retrato dela escolhido") + ". O rosto, o cabelo e o corpo ficaram travados.");
         Owner?.Activate();
     }
@@ -583,11 +583,15 @@ internal sealed class NpcWindow : Window
         if (npc is null) return;
         var r = Reference();
         var portraitCost = Pricing.Estimate(studio.Quality, Pricing.Sizes["portrait"], 1);
+        var background = studio.IsLocal ? "fundo branco opaco" : "fundo transparente";
         portraitHint.Text = r is null
-            ? "A base do conjunto: de frente, com o rosto calmo, sobre fundo transparente e com a roupa de sempre dela."
+            ? $"A base do conjunto: de frente, com o rosto calmo, sobre {background} e com a roupa de sempre dela."
             : "As variações partem deste retrato. Para trocar, gere outro ou use “Usar como referência” numa imagem do conjunto.";
-        Ui.SetText(makePortrait, (r is null ? "Gerar retrato neutro" : "Gerar outro retrato") + "  ·  ~" + Pricing.Money(portraitCost, studio.Fake));
-        makePortrait.IsEnabled = studio.HasKey;
+        var portraitAction = studio.IsLocal ? "Gerar retrato opaco" : r is null ? "Gerar retrato neutro" : "Gerar outro retrato";
+        Ui.SetText(makePortrait, portraitAction + studio.EstimateSuffix(portraitCost));
+        makePortrait.IsEnabled = studio.ProviderIssue is null;
+        makePortrait.ToolTip = studio.ProviderIssue ?? $"Gerar com {studio.SettingsSummary}, sobre {background}.";
+        ToolTipService.SetShowOnDisabled(makePortrait, true);
         var current = studio.Current;
         useStudio.IsEnabled = current is not null && current.Id != npc.ReferenceId;
         useStudio.ToolTip = current is null ? "Escolha uma imagem no estúdio primeiro" : "A imagem escolhida no estúdio vira o retrato de referência dela";
@@ -679,7 +683,8 @@ internal sealed class NpcWindow : Window
     internal void MakePortrait()
     {
         if (npc is null) return;
-        var job = NpcSet.PortraitJob(wb, npc, framing);
+        var job = NpcSet.PortraitJob(wb, npc, framing, opaque: studio.IsLocal);
+        if (studio.JobIssue(job) is { } issue) { Say(issue); return; }
         queue.Add([job]);
         queue.Start(studio.Model, studio.Quality, j => ReferenceEquals(j, job));
         Say(npc.ReferenceId is null ? "Gerando o retrato neutro. Ele vira a referência assim que ficar pronto." : "Gerando outro retrato. Se gostar mais dele, use “Usar como referência”.");
@@ -723,7 +728,7 @@ internal sealed class NpcWindow : Window
             SetPicks([]);
         }
         var added = plan.Jobs.Count switch { 0 => "Nada entrou na fila.", 1 => "1 imagem entrou na fila.", var c => $"{c} imagens entraram na fila." };
-        Say(added + (plan.Skipped > 0 ? $" Pulei {plan.Skipped}: o retrato já é assim." : "") + (plan.Jobs.Count > 0 ? " Confira o custo embaixo e clique em Gerar." : ""));
+        Say(added + (plan.Skipped > 0 ? $" Pulei {plan.Skipped}: o retrato já é assim." : "") + (plan.Jobs.Count > 0 ? " Clique em Gerar para iniciar." : ""));
         RenderSet();
         RenderRun();
     }
@@ -738,10 +743,11 @@ internal sealed class NpcWindow : Window
         var failed = jobs.Where(j => j.State == JobState.Failed).ToList();
         int running = jobs.Count(j => j.State == JobState.Running), queued = jobs.Count(j => j.State == JobState.Queued);
         var fake = studio.Fake;
-        var settings = $"{Pricing.Models.GetValueOrDefault(studio.Model, studio.Model)} · {studio.Quality}";
-        var spentText = spent > 0 ? $"  ·  gasto {Pricing.Money(spent, fake)}" : "";
+        var settings = studio.SettingsSummary;
+        var spentText = !studio.IsLocal && spent > 0 ? $"  ·  gasto {Pricing.Money(spent, fake)}" : "";
         stop.Visibility = queued > 0 ? Visibility.Visible : Visibility.Collapsed;
         run.ToolTip = null;
+        ToolTipService.SetShowOnDisabled(run, true);
         if (running + queued > 0)
         {
             runInfo.Text = $"Gerando {running}" + (queued > 0 ? $", {queued} na fila" : "") + (waiting.Count > 0 ? $", {waiting.Count} aguardando" : "") + spentText;
@@ -751,14 +757,15 @@ internal sealed class NpcWindow : Window
         }
         else if (waiting.Count > 0)
         {
-            var cost = "~" + Pricing.Money(waiting.Sum(j => j.Estimate(studio.Quality)), fake) + (waiting.Any(j => j.IsEdit) ? " + entrada" : "");
+            var cost = studio.EstimateSuffix(waiting);
+            var issue = waiting.Select(j => studio.JobIssue(j)).FirstOrDefault(reason => reason is not null);
             runInfo.Text = (waiting.Count == 1 ? "1 imagem na fila" : $"{waiting.Count} imagens na fila") + spentText + "  ·  " + settings;
-            Ui.SetText(run, (waiting.Count == 1 ? "Gerar 1 imagem" : $"Gerar {waiting.Count} imagens") + "  ·  " + cost);
-            run.IsEnabled = studio.HasKey;
-            run.ToolTip = $"Manda {waiting.Count} pedido(s) para a OpenAI, {BatchQueue.Parallel} por vez. O modelo e a qualidade vêm do painel Gerar pela API.";
+            Ui.SetText(run, (waiting.Count == 1 ? "Gerar 1 imagem" : $"Gerar {waiting.Count} imagens") + cost);
+            run.IsEnabled = issue is null;
+            run.ToolTip = issue ?? $"Envia {waiting.Count} pedido(s) para {settings}.";
             runAction = () =>
             {
-                if (!fake && waiting.Count >= 5 && MessageBox.Show(this, $"Gerar {waiting.Count} imagens de {Called()} agora?\n\nCusto estimado: {cost}, em {settings}.",
+                if (!fake && !studio.IsLocal && waiting.Count >= 5 && MessageBox.Show(this, $"Gerar {waiting.Count} imagens de {Called()} com {settings}?\n\nCusto estimado{cost}.",
                         "Gerar o conjunto", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 queue.Start(studio.Model, studio.Quality, Mine);
                 Say("");
@@ -766,10 +773,14 @@ internal sealed class NpcWindow : Window
         }
         else if (failed.Count > 0)
         {
+            var retryable = failed.Where(j => studio.JobIssue(j, retry: true) is null).ToHashSet();
+            var cost = studio.EstimateSuffix(retryable);
             runInfo.Text = (failed.Count == 1 ? "1 falhou" : $"{failed.Count} falharam") + spentText + "  ·  " + settings;
-            Ui.SetText(run, $"Tentar de novo ({failed.Count})  ·  ~" + Pricing.Money(failed.Sum(j => j.Estimate(studio.Quality)), fake));
-            run.IsEnabled = studio.HasKey;
-            runAction = () => queue.RetryFailed(studio.Model, studio.Quality, Mine);
+            Ui.SetText(run, retryable.Count > 0 ? $"Tentar de novo ({retryable.Count})" + cost : "Tentar de novo");
+            run.IsEnabled = retryable.Count > 0;
+            run.ToolTip = retryable.Count > 0 ? "Repete as falhas compatíveis com o provedor selecionado."
+                : studio.JobIssue(failed[0], retry: true);
+            runAction = () => queue.RetryFailed(studio.Model, studio.Quality, retryable.Contains);
         }
         else
         {
@@ -884,6 +895,7 @@ internal sealed class NpcWindow : Window
 
     void RetryJob(BatchJob job)
     {
+        if (studio.JobIssue(job, retry: true) is { } issue) { Say(issue); return; }
         queue.Retry(job, studio.Model, studio.Quality);
         SelectJob(job);
     }
@@ -941,11 +953,13 @@ internal sealed class NpcWindow : Window
             cmpImgLabel.Text = job.Label;
             cmpTitle.Text = job.Label;
             cmpCount.Text = "";
-            cmpMeta.Text = $"{job.Kind}  ·  {BatchTile.StateText(job)}  ·  ~{Pricing.Money(job.Estimate(job.Quality ?? studio.Quality), studio.Fake)}" + (job.IsEdit ? " + entrada" : "");
-            cmpCheck.Text = job.Error ?? (job.State == JobState.Waiting ? "Na fila: clique em Gerar, embaixo à esquerda, para mandar." : "Assim que ficar pronta, ela entra no conjunto para você comparar com a referência.");
-            cmpCheck.Foreground = Ui.Res<Brush>(job.Error is null ? "Muted" : "Error");
+            cmpMeta.Text = $"{job.Kind}  ·  {BatchTile.StateText(job)}" + studio.JobCostSuffix(job);
+            cmpCheck.Text = job.Error ?? job.UpscaleWarning ?? (job.State == JobState.Waiting ? "Na fila: clique em Gerar, embaixo à esquerda, para mandar." : "Assim que ficar pronta, ela entra no conjunto para você comparar com a referência.");
+            cmpCheck.Foreground = Ui.Res<Brush>(job.Error is null && job.UpscaleWarning is null ? "Muted" : "Error");
             cmpAsk.Visibility = Visibility.Collapsed;
-            if (job.State == JobState.Failed) Offer(Ui.IconRetry, "Tentar de novo", () => RetryJob(job), primary: true);
+            if (job.State == JobState.Failed)
+                Offer(Ui.IconRetry, "Tentar de novo" + (studio.JobIssue(job, retry: true) is null ? studio.EstimateSuffix([job]) : ""),
+                    () => RetryJob(job), primary: true);
             if (job.State is JobState.Waiting or JobState.Failed) Offer(Ui.IconClose, "Tirar da fila", () => { queue.Remove(job); selectedJob = null; RenderSet(); });
             cmpActions.Visibility = cmpActions.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             return;
@@ -980,7 +994,12 @@ internal sealed class NpcWindow : Window
         {
             if (img.Review != Core.Review.Approved) Offer(Ui.IconCheck, "Aprovar", () => SetReview(Core.Review.Approved), primary: true, "É a mesma personagem: entra no conjunto");
             if (img.Suggested is { } sug && sug != Drift.None && img.Flags != sug) Offer(Ui.IconFlag, "Marcar o que o app viu", () => { img.Flags = sug; img.Review = Core.Review.Drifted; book.Touch(npc); RenderSet(); });
-            if (img.Axis != NpcSet.Portrait && Reference() is { } refImg) Offer(Ui.IconRetry, "Refazer", () => Redo(img, refImg), tip: "Gera esta variação de novo a partir da referência; esta fica no conjunto até você tirar");
+            if (img.Axis != NpcSet.Portrait && Reference() is { } refImg)
+            {
+                var plan = NpcSet.Plan(wb, npc, refImg, img.Axis, [img.OptionId]);
+                Offer(Ui.IconRetry, "Refazer" + studio.EstimateSuffix(plan.Jobs), () => Redo(img, plan),
+                    tip: "Gera esta variação de novo a partir da referência; esta fica no conjunto até você tirar");
+            }
             Offer(Ui.IconStar, "Usar como referência", () => MakeReference(img), tip: "As próximas variações partem desta imagem");
         }
         if (stored is not null) Offer(Ui.IconSparkle, "Usar no estúdio", () => { studio.Pick(stored); Say("A imagem está no estúdio, com os campos de quando foi feita."); });
@@ -995,11 +1014,12 @@ internal sealed class NpcWindow : Window
         d.HasFlag(Drift.Proportions) ? "as proporções" : null
     }.Where(w => w is not null));
 
-    void Redo(NpcImage img, StoredImage reference)
+    void Redo(NpcImage img, VariantPlan plan)
     {
         if (npc is null) return;
-        var plan = NpcSet.Plan(wb, npc, reference, img.Axis, [img.OptionId]);
         if (plan.Jobs.Count == 0) { Say("A referência atual já é assim; nada para refazer."); return; }
+        var issue = plan.Jobs.Select(job => studio.JobIssue(job)).FirstOrDefault(reason => reason is not null);
+        if (issue is not null) { Say(issue); return; }
         queue.Add(plan.Jobs);
         queue.Start(studio.Model, studio.Quality, j => plan.Jobs.Contains(j));
         SelectJob(plan.Jobs[0]);

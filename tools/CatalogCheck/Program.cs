@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CatgirlStudio.Core;
+using CatgirlStudio.GraphEngine;
 using Jint;
 
 // Checks the app's catalog (data/catalog.json, prefabs.json, outfits.json).
@@ -11,9 +12,35 @@ using Jint;
 //                                                            # frozen web page (web/) for the same old selections
 var root = FindRoot();
 string Read(string rel) => File.ReadAllText(Path.Combine(root, rel));
-var catalogJson = Read("data/catalog.json");
-var prefabsJson = Read("data/prefabs.json");
-var outfitsJson = Read("data/outfits.json");
+var files = new[] { "catalog.json", "prefabs.json", "outfits.json", "scene25.json" }
+    .ToDictionary(name => name, name => File.ReadAllBytes(Path.Combine(root, "data", name)));
+if (args.Contains("--weighted-replay"))
+{
+    string? Option(string name)
+    {
+        var index = Array.IndexOf(args, name);
+        if (index < 0) return null;
+        if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+            throw new ArgumentException($"A value is required for {name}.");
+        return args[index + 1];
+    }
+
+    var input = Option("--weighted-replay")!;
+    var report = Option("--weighted-report") ?? throw new ArgumentException("--weighted-report OUTPUT is required.");
+    var domain = Option("--weighted-domain");
+    var preferences = Option("--weighted-preferences");
+    var revision = Option("--weighted-revision");
+    var expectedRank = Option("--weighted-expect-rank");
+    if (domain is null && preferences is null && revision is null && expectedRank is null)
+        return WeightedReplay.Run(files, input, report);
+    if (domain is null || preferences is null || revision is null)
+        throw new ArgumentException("A saved revision replay requires --weighted-domain, --weighted-preferences and --weighted-revision.");
+    return WeightedReplay.Run(files, input, report, new(domain, preferences, revision, expectedRank));
+}
+string ReadCatalog(string name) => System.Text.Encoding.UTF8.GetString(files[name]).TrimStart('\uFEFF');
+var catalogJson = ReadCatalog("catalog.json");
+var prefabsJson = ReadCatalog("prefabs.json");
+var outfitsJson = ReadCatalog("outfits.json");
 var problems = new List<string>();
 
 // duplicate keys: JSON allows them and the last one silently wins
@@ -26,8 +53,10 @@ foreach (var (file, json, sections) in new[] { ("catalog.json", catalogJson, new
 }
 
 var catalog = Catalog.Load(catalogJson, prefabsJson);
-var outfit = new OutfitEngine(catalog, outfitsJson);
-var engine = new PromptEngine(catalog, outfit);
+using var graphEngine = PackagedGraphEngine.Open(files, Path.Combine(AppContext.BaseDirectory, "graph-engine"));
+var outfit = new OutfitEngine(catalog, outfitsJson, graphEngine.Studio);
+StudioNpcBridge.Configure(catalog, graphEngine.Studio, outfit.GraphModel);
+var engine = new PromptEngine(catalog, outfit, graphEngine.Studio);
 // spacing and placeholder leftovers, and "a" before a vowel ("a oversized"), which the outfit engine settles
 const string propToken = @"\{([A-Za-z][A-Za-z0-9_]*)\}";
 var glitch = new Regex(@"\s[.,]|\.\.|,,|, ,| {2}|\b(?:and|with)[.,]||\{\{|" + propToken + @"|\ba [aeioAEIO]\w");
@@ -243,9 +272,17 @@ else problems.Add("blocks.referenceLead is missing (the NPC window asks for new 
 Expansion02Checks.Run(engine, outfit, outfitsJson, problems);
 var sceneEvidence = Array.IndexOf(args, "--scene-evidence");
 var contextEvidence = Array.IndexOf(args, "--context-evidence");
-Expansion25Checks.Run(engine, Path.Combine(root, "data"), problems,
+var replayPlan = Array.IndexOf(args, "--replay-plan");
+var historicalBatch = Array.IndexOf(args, "--historical-batch");
+var consolidationOracle = Array.IndexOf(args, "--consolidation-oracle");
+var consolidationReport = Array.IndexOf(args, "--consolidation-report");
+Expansion25Checks.Run(engine, files, graphEngine, problems,
     sceneEvidence >= 0 && sceneEvidence + 1 < args.Length ? args[sceneEvidence + 1] : null,
-    contextEvidence >= 0 && contextEvidence + 1 < args.Length ? args[contextEvidence + 1] : null);
+    contextEvidence >= 0 && contextEvidence + 1 < args.Length ? args[contextEvidence + 1] : null,
+    replayPlan >= 0 && replayPlan + 1 < args.Length ? args[replayPlan + 1] : null,
+    historicalBatch >= 0 && historicalBatch + 1 < args.Length ? args[historicalBatch + 1] : null,
+    consolidationOracle >= 0 ? args[consolidationOracle + 1] : null,
+    consolidationReport >= 0 ? args[consolidationReport + 1] : null);
 
 Console.WriteLine($"prefabs: {catalog.Prefabs.Count} | variables: {catalog.Vars.Count} | outfit pieces: {outfit.Slots.Values.Sum(s => s.Pieces.Count)} | prompt length {lengths.Min()}-{lengths.Max()} chars");
 Console.WriteLine($"problems: {problems.Count}");

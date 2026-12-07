@@ -28,6 +28,7 @@ internal sealed class CharacterSheet : UserControl
     readonly Predicate<string> include;
     readonly Func<IReadOnlySet<string>> reachable;
     readonly bool sceneCharacter;
+    readonly bool sceneFields;
     readonly StackPanel left = new(), right = new();
     readonly ScrollViewer leftScroll, rightScroll;
     readonly ColumnDefinition gap = new() { Width = new GridLength(0) }, rightColumn = new() { Width = new GridLength(0) };
@@ -43,13 +44,14 @@ internal sealed class CharacterSheet : UserControl
     internal ComboBox? ComboFor(string key) => rows.OfType<SingleField>().FirstOrDefault(f => f.Key == key)?.Combo;
 
     public CharacterSheet(Workbench wb, string title = "Personagem e cena",
-        Predicate<string>? include = null, Func<IReadOnlySet<string>>? reachable = null, bool sceneCharacter = false)
+        Predicate<string>? include = null, Func<IReadOnlySet<string>>? reachable = null, bool sceneCharacter = false, bool sceneFields = false)
     {
         this.wb = wb;
         this.include = include ?? (_ => true);
         this.reachable = reachable ?? (() => wb.Result.Used);
         this.sceneCharacter = sceneCharacter;
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6), LastChildFill = false };
+        this.sceneFields = sceneFields;
+        var head = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
         head.Children.Add(Ui.Text(title, "H2"));
         var hint = Ui.Text("sorteia ou trava cada campo pelos botões à direita", "Small", new Thickness(12, 4, 0, 0));
         head.Children.Add(hint);
@@ -89,7 +91,8 @@ internal sealed class CharacterSheet : UserControl
             var names = wb.Catalog.Vars.Values
                 .Where(field => include(field.Key) && (sceneCharacter && BodyMorphology.IsField(field.Key)
                     ? group == BodyMorphology.Group
-                    : !field.SceneOnly && field.Group == group && used.Contains(field.Key)))
+                    : field.Group == group && (sceneFields && field.Key == "composition" ||
+                        !field.SceneOnly && used.Contains(field.Key))))
                 .Select(field => field.Key).ToList();
             if (group == "Roupa" && used.Contains(OutfitEngine.Var) && include(OutfitEngine.Var)) names.Insert(0, OutfitEngine.Var);
             if (names.Count == 0) continue;
@@ -112,7 +115,7 @@ internal sealed class CharacterSheet : UserControl
             }
             ISyncView row = key == OutfitEngine.Var ? new OutfitEditor(wb) :
                 wb.Catalog.Vars[key].Multi ? new MultiField(wb, wb.Catalog.Vars[key]) :
-                new SingleField(wb, wb.Catalog.Vars[key], sceneCharacter && BodyMorphology.IsField(key));
+                new SingleField(wb, wb.Catalog.Vars[key], sceneCharacter && BodyMorphology.IsField(key), sceneFields);
             rows.Add(row);
             groups[^1].Rows.Add((UIElement)row);
         }
@@ -173,7 +176,7 @@ internal sealed class SingleField : ContentControl, ISyncView
     internal string Key => def.Key;
     internal ComboBox Combo => combo;
 
-    public SingleField(Workbench wb, VarDef def, bool sceneMorphology = false)
+    public SingleField(Workbench wb, VarDef def, bool sceneMorphology = false, bool sceneFields = false)
     {
         this.wb = wb;
         this.def = def;
@@ -189,7 +192,8 @@ internal sealed class SingleField : ContentControl, ISyncView
         {
             var items = def.Options.Cast<object>();
             if (!def.SceneOnly) items = items.Append(PromptEngine.Custom);
-            combo = Ui.Combo(items, o => o is OptionDef d ? d.Pt : typed, Ui.GroupsOf(def.Options));
+            combo = Ui.Combo(items, o => o is OptionDef d ? (sceneFields ? d.Field("sceneLabel") : null) ?? d.Pt : typed,
+                Ui.GroupsOf(def.Options));
         }
         CharacterSheet.PassWheel(combo);
         combo.SelectionChanged += (_, _) =>
@@ -233,7 +237,7 @@ internal sealed class SingleField : ContentControl, ISyncView
         custom.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         var text = wb.Sel.Custom.GetValueOrDefault(def.Key) ?? "";
         if (custom.Text != text) custom.Text = text;
-        var locked = sceneMorphology ? SceneSelections.IsLocked(wb.Locks, def.Key) : wb.Locks.Contains(def.Key);
+        var locked = sceneMorphology ? wb.Engine.SelectionRules.IsLocked(wb.Locks, def.Key) : wb.Locks.Contains(def.Key);
         if (sceneMorphology) dice.IsEnabled = !locked;
         lockButton.IsChecked = locked;
         label.Foreground = locked ? Ui.Res<Brush>("Accent") : Ui.Res<Brush>("Muted");

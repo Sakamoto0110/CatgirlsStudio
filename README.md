@@ -7,15 +7,15 @@ piece-specific options.
 
 Start with a pose, customize the character and outfit, then review and
 edit the English prompt. Copy it into another tool or generate and edit
-images through the OpenAI Images API.
+images with the [local GPU](docs/local-generation.md) or the OpenAI Images API.
 
 The desktop catalog starts from a cat-girl template, and a character can also
 be a human woman. Reusable NPC identities keep one character across a set of
 expressions, outfits, and scenes with the same face, body, and personality.
 
 The desktop interface is in Brazilian Portuguese. Prompt building, favorites,
-and the image library are local. Generating or editing an image in the app sends
-the prompt to OpenAI. Image edits also send the selected source image.
+and the image library are local. Only live OpenAI requests send the prompt and
+any selected source image to OpenAI. Local generation uses loopback.
 
 [Product direction](PRODUCT.md) · [Roadmap](ROADMAP.md) · [Catalog guide](docs/catalog.md)
 
@@ -29,7 +29,14 @@ Extract a ZIP and run `CatgirlStudio.exe`. Each ZIP has a matching SHA-256 file.
 - `CatGirlStudio-win-x64-self-contained.zip` includes the .NET Desktop Runtime.
 - `CatGirlStudio-win-x64.zip` is smaller and uses the installed .NET 10 Desktop Runtime.
 
-Build on Windows with the .NET 10 SDK. Both variants include the catalogs and app icon.
+Build on Windows with the .NET 10 SDK. The build uses CatgirlGraphEngine
+0.1.0.2 (ABI 1) and catalog 2.5.2 from the workspace's `SDKs/CatgirlGraphEngine`
+directory. For a different installation, pass
+`-p:GraphEngineSdkRoot=<directory containing 0.1.0.2 and catalogs>`.
+Both variants embed the native DLL, catalog data, and app icon.
+
+The scene editor supports opt-in [weighted selection](docs/weighted-scenes.md)
+with an author-provided request, temperature and seed.
 
 ```powershell
 dotnet publish src/CatgirlStudio.App -c Release
@@ -43,16 +50,17 @@ dotnet publish src/CatgirlStudio.App -c Release --self-contained true -o publish
 ```
 
 Close any running instance from the publish folder before rebuilding it. To try
-the app with simulated local images and no API credentials, run:
+the app with simulated responses for either provider, run:
 
 ```powershell
-.\publish\CatgirlStudio.exe --fake
+.\publish\CatgirlStudio.exe --simulate
 ```
 
-For live generation, configure a user environment variable named
-`OpenAI_CatGirl_API` with your own API key and open the app. Keep the key out of
-the repository, prompts, and screenshots. Without a key, the prompt editor and
-copy action are still available.
+The normal launch uses the selected provider after you choose to generate.
+Select **GPU local** to use ComfyUI, or set the user environment variable
+`OpenAI_CatGirl_API` to enable OpenAI generation. Keep the key out of the
+repository, prompts, and screenshots. When OpenAI needs a key, Studio shows the
+configuration step and keeps the prompt editor and copy action available.
 
 ## Working in the studio
 
@@ -61,12 +69,25 @@ copy action are still available.
 2. Review the prompt. You can edit it directly before copying or generating.
    After a manual edit, later field changes leave your text in place and show a
    warning. **Voltar ao gerado** restores the generated prompt.
-3. Click **Gerar imagem** when the prompt is ready. The button displays a cost
-   estimate. The gallery saves a PNG and a JSON sidecar with the submitted prompt,
+3. Click **Gerar imagem** when the prompt is ready. With OpenAI selected, the
+   button displays a cost estimate. The gallery saves a PNG and a JSON sidecar with the submitted prompt,
    selection, and generation details.
 4. Select a recent image to restore its settings, including any hand-edited
    generation prompt. Change the fields and review **Ajuste rápido** before
    applying the edit to the selected image. Favorites save reusable setups.
+
+**Sortear campos** and **Pose aleatória** leave the workbench available while
+they run. A selection, field, lock or roll setting changed during the roll
+supersedes the pending result. The **NPCs** and **Cenas 2.5** toolbar shortcuts
+are disabled in this checkpoint.
+
+Drag a divider to resize the two cards beside it. Double-click a divider to
+restore the default widths. Click the chevron at the top right of **Prompt**
+to collapse the panel sideways. Click anywhere on the slim **Prompt** rail to
+restore its width, text selection and quick edit. Studio remembers the
+collapsed state between sessions.
+Drag the grip at the prompt text box's lower-right corner to adjust its height.
+Double-click the grip to restore the default height.
 
 ### Image batches
 
@@ -82,7 +103,7 @@ Choose what changes: expression, pose, background, ready outfit, or repeated
 copies of the same prompt. Select the options and add them to the queue. Pose
 variations apply pose defaults the same way as selecting a pose, so lock any
 fields you want to keep. Before you generate, the queue shows each variation,
-its prompt or edit request, and the estimated total cost.
+its prompt or edit request. With OpenAI selected, the batch also shows the estimated total cost.
 
 The batch sends two requests at a time and saves each image as soon as it
 arrives. A failed item keeps its error message and can be retried on its own.
@@ -128,8 +149,8 @@ and a personality. The window saves them as you type.
 2. **Variações** start from the reference. Expressions and outfits are targeted
    edits of it, so only that one thing changes. **Cenas** creates a new image
    with a new pose, framing, and background, and attaches the reference so she
-   stays the same character. Add the variations to the queue, check the
-   estimated cost, and click **Gerar**.
+   stays the same character. Add the variations to the queue and click
+   **Gerar**. With OpenAI selected, review the estimate on the button first.
 
 Each image enters her set for review. Click an image, or click **Revisar**, to
 compare it with the reference side by side. Approve it, or mark what drifted:
@@ -151,9 +172,18 @@ favorites.
 Use **Outra cor…** on a supported color field to enter a custom hex color.
 Drag the panel dividers to resize them, or double-click one to reset it.
 
-By default, state, favorites, and NPCs live in `%AppData%\CatgirlStudio`, and images
-live in the Windows Pictures folder under `Catgirls\api`. Wallpaper presets crop
-to 2560×1080, 1920×1080, or 1080×1920 on save.
+State, favorites, and NPCs live in `%AppData%\CatgirlStudio-2.5`. Use the
+settings button next to **Mostrar na pasta** to choose an output folder or
+restore the default `images` folder. Studio shows the effective folder if
+the saved folder is unavailable. The folder is fixed for each submitted
+request or batch. Explicit `--out` paths apply for the session, and `--data`
+keeps the saved preferences and default image folder under that state path.
+
+New images and upscales use the same base name for the PNG in the output
+folder, the JSON in `manifests/`, and the thumbnail in `thumbs/`. Studio
+reads older root-level JSON files in place. On Windows, an existing
+`Manifests` directory also serves as `manifests/`. Wallpaper presets crop to
+2560×1080, 1920×1080, or 1080×1920 on save.
 
 ## Optional upscaling
 
@@ -167,9 +197,13 @@ as a separate download. Extract it into a `realesrgan\` folder beside
 directly inside. Upscaling requires a Vulkan-capable GPU and driver. In a
 development checkout, the app also looks in `tools\bin\realesrgan-ncnn-vulkan\`.
 
-Upscaling processes color and transparency separately before merging them. TTA
-uses additional passes and takes longer. Results go in folders such as `2x` or
-`4x-tta` beside the original images.
+Upscaling processes color and transparency separately before merging them.
+TTA uses additional passes and takes longer. Select **Automático** to upscale
+each new image, including batches, using the scale and TTA settings from
+submission. Each setting is saved as soon as it changes. **Ampliar** still
+works on demand. An upscale is a separate gallery image linked to its
+original. Quick edits and references use the original source. If automatic
+upscaling fails, Studio keeps the original and shows a warning.
 
 ## Development
 
@@ -208,7 +242,8 @@ Get-Content (Join-Path $smoke 'report.txt')
 
 | Option | Purpose |
 | --- | --- |
-| `--fake` | Use simulated images without sending requests or incurring charges. |
+| `--simulate` | Simulate both image providers without sending generation requests. |
+| `--fake` | Compatibility alias for `--simulate`. |
 | `--data DIR` | Use a different directory for settings and favorites. |
 | `--out DIR` | Use a different directory for images and their metadata. |
 | `--accent "#RRGGBB"` | Preview another interface accent color. |

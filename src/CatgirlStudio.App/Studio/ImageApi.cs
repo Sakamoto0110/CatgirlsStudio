@@ -28,28 +28,40 @@ internal sealed class OpenAiImages : IImageApi
 {
     public const string KeyVariable = "OpenAI_CatGirl_API";
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(5.5) };
+    readonly HttpClient http;
+    readonly Func<string?> readKey;
+
+    public OpenAiImages() : this(Http, ReadKey) { }
+
+    internal OpenAiImages(HttpClient http, Func<string?> readKey)
+    {
+        this.http = http;
+        this.readKey = readKey;
+    }
 
     public bool Fake => false;
-    public bool HasKey => ReadKey() is not null;
+    public bool HasKey => readKey() is not null;
 
     // the user-level variable is read straight from the registry too, so a key saved after
     // the app (or the terminal that started it) opened still works
     static string? ReadKey()
     {
-        var key = Environment.GetEnvironmentVariable(KeyVariable) ?? Environment.GetEnvironmentVariable(KeyVariable, EnvironmentVariableTarget.User);
+        var key = Environment.GetEnvironmentVariable(KeyVariable);
+        if (string.IsNullOrWhiteSpace(key))
+            key = Environment.GetEnvironmentVariable(KeyVariable, EnvironmentVariableTarget.User);
         return string.IsNullOrWhiteSpace(key) ? null : key.Trim();
     }
 
     public async Task<ApiResult> PostAsync(string endpoint, JsonObject body, CancellationToken ct)
     {
-        var key = ReadKey() ?? throw new StudioException($"Não achei a chave: crie a variável de ambiente {KeyVariable} com a sua chave da OpenAI.");
+        var key = readKey() ?? throw new StudioException($"Não achei a chave: crie a variável de ambiente {KeyVariable} com a sua chave da OpenAI.");
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/images/" + endpoint)
         {
             Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         HttpResponseMessage res;
-        try { res = await Http.SendAsync(req, ct); }
+        try { res = await http.SendAsync(req, ct); }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new StudioException("A OpenAI demorou mais de 5 minutos para responder."); }
         catch (HttpRequestException e) { throw new StudioException("Sem conexão com a OpenAI: " + e.Message); }
         using (res)
@@ -87,7 +99,7 @@ internal sealed class OpenAiImages : IImageApi
 }
 
 /// <summary>Answers like the API with drawn images, so the app can be tried without spending.
-/// Start the app with --fake to use it.</summary>
+/// Start the app with --simulate or --fake to use it.</summary>
 internal sealed class FakeImages : IImageApi
 {
     public bool Fake => true;

@@ -3,16 +3,18 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using CatgirlStudio.App.Studio;
 using CatgirlStudio.Core;
 
 namespace CatgirlStudio.App.Views;
 
-/// <summary>Generate and edit through the OpenAI API, show the image, the 2x and the recent ones.
+/// <summary>Generate, edit, upscale, and browse recent images.
 /// The "Lote" button next to "Gerar" opens the batch window.</summary>
 internal sealed class StudioPanel : UserControl
 {
@@ -24,17 +26,24 @@ internal sealed class StudioPanel : UserControl
     readonly ImageStore store;
     readonly Generation gen;
     readonly PromptPanel promptPanel;
-    readonly ComboBox model, quality, count;
+    readonly ComboBox provider, cloudModel, localModel, quality, count;
+    readonly FrameworkElement qualityCell;
     readonly Button generate, batchButton;
+    readonly Button openImage, outputButton;
+    readonly MenuItem resetOutput;
     BatchWindow? batchWindow;
+    readonly TextBlock providerNote = Ui.Text("", "Small", new Thickness(0, 6, 0, 0));
     readonly TextBlock message = Ui.Text("", "Small", new Thickness(0, 2, 0, 10));
+    readonly TextBlock upscaleWarning = Ui.Text("", "Small");
     readonly Image picture = new() { Stretch = Stretch.Uniform };
     readonly TextBlock caption = Ui.Text("", "Small", new Thickness(0, 10, 0, 6));
     readonly WrapPanel captionActions = new();
+    readonly TextBlock outputNotice = Ui.Text("", "Small");
     // upscale: scale (2x/3x/4x), TTA and the button
     readonly WrapPanel upscaleBar = new() { Margin = new Thickness(0, 2, 0, 0) };
     readonly List<RadioButton> scales = [];
     readonly ToggleButton ttaChip;
+    readonly CheckBox automatic;
     readonly Button upscale;
     int scale = 2;
     readonly WrapPanel thumbs = new();
@@ -42,6 +51,7 @@ internal sealed class StudioPanel : UserControl
     StoredImage? current;
     List<StoredImage> gallery = [];
     bool busy;
+    bool loadingSettings;
     Action? tick;
 
     /// <summary>The image shown (the one quick edits and batch edits start from).</summary>
@@ -49,49 +59,56 @@ internal sealed class StudioPanel : UserControl
     internal string Message => message.Text;
     internal Generation Gen => gen;
     internal BatchQueue Batch { get; }
-    internal string Model => Chosen(model);
-    internal string Quality => Chosen(quality);
+    internal bool IsLocal => Chosen(provider) == "local";
+    internal string Model => Chosen(IsLocal ? localModel : cloudModel);
+    internal string Quality => IsLocal ? "local" : Chosen(quality);
     internal bool Fake => api.Fake;
-    internal bool HasKey => api.HasKey;
+    internal bool Simulated => IsLocal ? !LocalGeneration.Enabled : Fake;
+    internal string SettingsSummary => IsLocal
+        ? Model.Length > 0 ? $"GPU local · {ModelName(Model)}" : "GPU local"
+        : $"OpenAI · {ModelName(Model)} · {QualityName(Quality)}";
     /// <summary>The image shown changed.</summary>
     internal event Action? CurrentChanged;
     /// <summary>The model or quality changed.</summary>
     internal event Action? SettingsChanged;
 
-    public StudioPanel(Workbench wb, IImageApi api, ImageStore store, PromptPanel promptPanel)
+    public StudioPanel(Workbench wb, IImageApi api, ImageStore store, PromptPanel promptPanel, ImageUpscaling? upscaling = null)
     {
         this.wb = wb;
         this.api = api;
         this.store = store;
         this.promptPanel = promptPanel;
-        gen = new Generation(api, store);
+        gen = new Generation(api, store, upscaling);
         Batch = new BatchQueue(gen);
 
-        model = Ui.Combo(Pricing.Models.Cast<object>(), o => ((KeyValuePair<string, string>)o).Value);
-        quality = Ui.Combo(Pricing.Qualities, o => (string)o);
+        provider = ModelCombo(new Dictionary<string, string> { ["openai"] = "OpenAI", ["local"] = "GPU local" });
+        cloudModel = ModelCombo(Pricing.Models);
+        localModel = ModelCombo(LocalGeneration.SelectableModels);
+        localModel.MinWidth = 90;
+        quality = Ui.Combo(Pricing.Qualities, o => QualityName((string)o));
         count = Ui.Combo(new object[] { 1, 2, 3, 4 }, o => (int)o == 1 ? "1 imagem" : $"{o} imagens");
-        model.SelectedIndex = 0;
+        provider.SelectedIndex = 0;
+        cloudModel.SelectedIndex = 0;
+        if (localModel.Items.Count > 0) localModel.SelectedIndex = 0;
         quality.SelectedIndex = 1;
         count.SelectedIndex = 0;
-        foreach (var c in new[] { model, quality, count }) c.SelectionChanged += (_, _) => { RefreshLabels(); SaveSettings(); SettingsChanged?.Invoke(); };
+        AutomationProperties.SetName(provider, "Provedor de imagens");
+        AutomationProperties.SetName(cloudModel, "Modelo OpenAI");
+        AutomationProperties.SetName(localModel, "Modelo da GPU local");
+        var modelSwitch = new Grid { Children = { cloudModel, localModel } };
+        var providerRow = OptionRow(Option("Provedor", provider), Option("Modelo", modelSwitch));
+        qualityCell = Option("Qualidade", quality);
+        var generationRow = OptionRow(qualityCell, Option("Quantidade", count));
+        generationRow.Margin = new Thickness(0, 8, 0, 0);
+        providerNote.TextWrapping = TextWrapping.Wrap;
+        var options = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { providerRow, generationRow, providerNote } };
 
-        var options = new Grid { Margin = new Thickness(0, 12, 0, 0) };
-        for (var i = 0; i < 3; i++) options.ColumnDefinitions.Add(new ColumnDefinition());
-        foreach (var (label, combo, col) in new[] { ("Modelo", model, 0), ("Qualidade", quality, 1), ("Quantidade", count, 2) })
-        {
-            var cell = new StackPanel { Margin = new Thickness(col == 0 ? 0 : 5, 0, col == 2 ? 0 : 5, 0) };
-            cell.Children.Add(Ui.Text(label, "Label", new Thickness(0, 0, 0, 5)));
-            cell.Children.Add(combo);
-            Grid.SetColumn(cell, col);
-            options.Children.Add(cell);
-        }
-
-        generate = Ui.IconTextButton(Ui.IconSparkle, "Gerar imagem", primary: true, async (_, _) => await Generate());
+        generate = Ui.IconTextButton(Ui.IconSparkle, "Gerar imagem", primary: true, async (_, _) => await Generate(), wrap: true);
         generate.HorizontalAlignment = HorizontalAlignment.Stretch;
         generate.Margin = new Thickness(0, 14, 0, 8);
         batchButton = Ui.IconTextButton(Ui.IconLayers, "Lote", click: (_, _) => ShowBatch());
         batchButton.Margin = new Thickness(8, 14, 0, 8);
-        batchButton.ToolTip = "Várias variações de uma vez: expressões, poses, fundos ou roupas, com o custo antes de gerar";
+        batchButton.ToolTip = "Várias variações de uma vez: expressões, poses, fundos ou roupas";
         var generateRow = new Grid();
         generateRow.ColumnDefinitions.Add(new ColumnDefinition());
         generateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -112,15 +129,33 @@ internal sealed class StudioPanel : UserControl
         };
         frame.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2 && current != null) Open(current.Path); };
 
-        captionActions.Children.Add(Ui.IconTextButton(Ui.IconOpen, "Abrir", click: (_, _) => { if (current != null) Open(current.Path); }));
+        openImage = Ui.IconTextButton(Ui.IconOpen, "Abrir", click: (_, _) => { if (current != null) Open(current.Path); });
+        captionActions.Children.Add(openImage);
         captionActions.Children.Add(Ui.IconTextButton(Ui.IconFolder, "Mostrar na pasta", click: (_, _) => ShowInFolder()));
+        var outputMenu = new ContextMenu { Background = Ui.Res<Brush>("Surface2"), Foreground = Ui.Res<Brush>("Ink") };
+        var chooseOutput = new MenuItem { Header = "Escolher pasta de saída…" };
+        chooseOutput.Click += (_, _) => ChooseOutput();
+        resetOutput = new MenuItem { Header = "Restaurar pasta padrão" };
+        resetOutput.Click += (_, _) => SetOutput(null);
+        outputMenu.Items.Add(chooseOutput);
+        outputMenu.Items.Add(resetOutput);
+        outputButton = Ui.Icon("\uE713", "Pasta de saída", (_, _) => outputMenu.IsOpen = true);
+        outputButton.ContextMenu = outputMenu;
+        outputMenu.PlacementTarget = outputButton;
+        outputMenu.Placement = PlacementMode.Bottom;
+        outputButton.IsEnabled = store.Output.CanChange;
+        ToolTipService.SetShowOnDisabled(outputButton, true);
+        AutomationProperties.SetName(outputButton, "Configurar pasta de saída");
+        captionActions.Children.Add(outputButton);
+        outputNotice.Foreground = Ui.Res<Brush>("Error");
+        AutomationProperties.SetLiveSetting(outputNotice, AutomationLiveSetting.Polite);
 
         var scaleBar = new StackPanel { Orientation = Orientation.Horizontal };
         var group = "scale-" + Guid.NewGuid().ToString("N");
         foreach (var s in new[] { 2, 3, 4 })
         {
-            var r = new RadioButton { Content = $"{s}x", Tag = s, GroupName = group, Style = Ui.Style("Segment"), IsChecked = s == scale };
-            r.Checked += (_, _) => { scale = s; RefreshLabels(); SaveSettings(); };
+            var r = new RadioButton { Content = $"{s}×", Tag = s, GroupName = group, Style = Ui.Style("Segment"), IsChecked = s == scale };
+            r.Checked += (_, _) => { scale = s; UpscaleSettingsChanged(); };
             scales.Add(r);
             scaleBar.Children.Add(r);
         }
@@ -128,48 +163,81 @@ internal sealed class StudioPanel : UserControl
         ttaChip.Margin = new Thickness(8, 0, 8, 8);
         ttaChip.VerticalAlignment = VerticalAlignment.Center;
         ttaChip.ToolTip = "Mais qualidade: roda o modelo em 8 cópias viradas da imagem e tira a média. Bordas um pouco mais limpas, umas 8 vezes mais lento.";
-        ttaChip.Click += (_, _) => { RefreshLabels(); SaveSettings(); };
+        ttaChip.Checked += (_, _) => UpscaleSettingsChanged();
+        ttaChip.Unchecked += (_, _) => UpscaleSettingsChanged();
+        automatic = new CheckBox
+        {
+            Content = "Automático", Style = Ui.Style("StudioCheckbox"), Foreground = Ui.Res<Brush>("Ink"),
+            Margin = new Thickness(0, 0, 8, 8), VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Amplia cada nova imagem com a escala e o TTA escolhidos. Mantém o original."
+        };
+        automatic.Checked += (_, _) => UpscaleSettingsChanged();
+        automatic.Unchecked += (_, _) => UpscaleSettingsChanged();
         upscale = Ui.Button("Ampliar", click: async (_, _) => await Upscale());
         upscaleBar.Children.Add(Ui.Text("Ampliar", "Label", new Thickness(0, 0, 10, 8)));
         upscaleBar.Children.Add(new Border { Style = Ui.Style("SegmentBar"), Child = scaleBar, Margin = new Thickness(0, 0, 0, 8) });
         upscaleBar.Children.Add(ttaChip);
+        upscaleBar.Children.Add(automatic);
         upscaleBar.Children.Add(upscale);
+        upscaleWarning.Foreground = Ui.Res<Brush>("Error");
+        upscaleWarning.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(upscaleWarning, AutomationLiveSetting.Polite);
+        gen.UpscaleFailed += ShowUpscaleWarning;
 
         var thumbsScroll = new ScrollViewer { Content = thumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
-
-        var title = new StackPanel { Orientation = Orientation.Horizontal };
-        title.Children.Add(Ui.Text("Gerar pela API", "H2"));
-        if (api.Fake)
-            title.Children.Add(new Border
-            {
-                Background = Ui.Res<Brush>("AccentSoft"),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 2, 8, 3),
-                Margin = new Thickness(10, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = "modo de teste", FontSize = 11, Foreground = Ui.Res<Brush>("Accent") }
-            });
 
         // the image above, the recent ones below; the line between them drags
         var star = new GridLength(1, GridUnitType.Star);
         var top = Ui.Rows(
-            (title, GridLength.Auto), (options, GridLength.Auto), (generateRow, GridLength.Auto), (message, GridLength.Auto),
-            (frame, star), (caption, GridLength.Auto), (captionActions, GridLength.Auto), (upscaleBar, GridLength.Auto));
+            (Ui.Text("Geração de imagens", "H2"), GridLength.Auto), (options, GridLength.Auto), (generateRow, GridLength.Auto), (message, GridLength.Auto),
+            (frame, star), (caption, GridLength.Auto), (captionActions, GridLength.Auto), (outputNotice, GridLength.Auto), (upscaleBar, GridLength.Auto),
+            (upscaleWarning, GridLength.Auto));
         var bottom = Ui.Rows((Ui.Text("Geradas recentemente", "H2"), GridLength.Auto), (thumbsScroll, star));
-        Content = Layout.SplitRows("studioSplit", top, bottom, defaultTop: 0.72, minTop: 360, minBottom: 130);
+        Content = Layout.SplitRows("studioSplit", top, bottom, defaultTop: 0.72, minTop: 410, minBottom: 130);
 
         promptPanel.ApplyButton.Click += async (_, _) => await ApplyEdit();
         ticker.Tick += (_, _) => tick?.Invoke();
         wb.Changed += RefreshLabels;
         // batch images land in the gallery as they arrive
-        store.Saved += _ => LoadGallery();
+        store.Saved += ImageSaved;
+        store.Output.Changed += OutputChanged;
         Batch.Changed += RefreshBatchButton;
 
+        foreach (var combo in new[] { provider, cloudModel, localModel, quality, count })
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (loadingSettings) return;
+                Say("");
+                RefreshLabels();
+                SaveSettings();
+                SettingsChanged?.Invoke();
+            };
         LoadSettings();
+        gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
         LoadGallery();
-        if (!api.HasKey) Say($"Não achei a chave da OpenAI: crie a variável de ambiente {OpenAiImages.KeyVariable} e abra o app de novo.", error: true);
-        else if (api.Fake) Say("Modo de teste: as imagens são desenhadas pelo app, nada é cobrado.");
+        RefreshOutput();
         RefreshLabels();
+    }
+
+    static ComboBox ModelCombo(IReadOnlyDictionary<string, string> models) =>
+        Ui.Combo(models.Cast<object>(), item => ((KeyValuePair<string, string>)item).Value);
+
+    static FrameworkElement Option(string label, UIElement control) => new StackPanel
+    {
+        Children = { Ui.Text(label, "Label", new Thickness(0, 0, 0, 5)), control }
+    };
+
+    static Grid OptionRow(FrameworkElement left, FrameworkElement right)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        left.Margin = new Thickness(0, 0, 5, 0);
+        right.Margin = new Thickness(5, 0, 0, 0);
+        Grid.SetColumn(right, 1);
+        row.Children.Add(left);
+        row.Children.Add(right);
+        return row;
     }
 
     static string Chosen(ComboBox c) => c.SelectedItem is ComboBoxItem { Tag: var t } ? t switch
@@ -180,22 +248,94 @@ internal sealed class StudioPanel : UserControl
 
     string FormatNow => Generation.FormatOf(wb.Sel);
 
+    static string QualityName(string quality) => quality switch
+    {
+        "medium" => "Média",
+        "high" => "Alta",
+        "xhigh" => "Muito alta",
+        _ => quality
+    };
+
+    internal static string ModelName(string model) => LocalGeneration.IsLocal(model)
+        ? LocalGeneration.SelectableModels.GetValueOrDefault(model, model)
+        : Pricing.Models.GetValueOrDefault(model, model);
+
+    internal string? ProviderIssue => IsLocal
+        ? Model.Length > 0 ? null : LocalGeneration.Available ? "Escolha um modelo instalado para a GPU local." : LocalGeneration.Status
+        : api.HasKey ? null : $"Configure a variável {OpenAiImages.KeyVariable} para usar a OpenAI.";
+
+    const string LocalRequiresOpaque = "A GPU local exige um fundo opaco.";
+
+    internal string? JobIssue(BatchJob job, bool retry = false)
+    {
+        if (retry && job.Model is { } previous && LocalGeneration.IsLocal(previous) != IsLocal)
+            return $"Selecione {(LocalGeneration.IsLocal(previous) ? "GPU local" : "OpenAI")} para repetir este pedido.";
+        if (ProviderIssue is { } unavailable) return unavailable;
+        if (!IsLocal) return null;
+        if (job.Scene is { } scene && scene.References.Count > 1)
+            return "A GPU local aceita uma única imagem de referência.";
+        var background = job.Source is { } source && !job.UsesReference
+            ? source.Background : job.Selection.Values.GetValueOrDefault("background");
+        return background == "transparent" ? LocalRequiresOpaque : null;
+    }
+
+    string FormatEstimate(double usd, bool hasImageInput) =>
+        "~" + Pricing.Money(usd, Fake) + (hasImageInput ? " + entrada" : "");
+
+    internal string EstimateSuffix(double usd, bool hasImageInput = false) =>
+        IsLocal ? "" : "  ·  " + FormatEstimate(usd, hasImageInput);
+
+    internal string EstimateSuffix(IReadOnlyCollection<BatchJob> jobs) =>
+        jobs.Count == 0 || IsLocal ? "" : EstimateSuffix(jobs.Sum(job => job.Estimate(Quality)), jobs.Any(HasImageInput));
+
+    static bool HasImageInput(BatchJob job) => job.IsEdit || job.Scene?.References.Count > 0;
+
+    internal string JobCostSuffix(BatchJob job)
+    {
+        if (job.State == JobState.Waiting || job.Model is null)
+            return EstimateSuffix(job.Estimate(Quality), HasImageInput(job));
+        if (LocalGeneration.IsLocal(job.Model)) return "";
+        return "  ·  " + (job.State == JobState.Done ? Pricing.Money(job.Cost, Fake)
+            : FormatEstimate(job.Estimate(job.Quality ?? Quality), HasImageInput(job)));
+    }
+
     void RefreshLabels()
     {
         var n = int.Parse(Chosen(count) is { Length: > 0 } s ? s : "1");
-        Ui.SetText(generate, (n == 1 ? "Gerar imagem" : $"Gerar {n} imagens") + "  ·  ~" + Pricing.Money(Pricing.Estimate(Chosen(quality), Pricing.Sizes[FormatNow], n), api.Fake));
-        generate.IsEnabled = !busy && api.HasKey;
+        var providerIssue = ProviderIssue;
+        var generateIssue = providerIssue ?? (IsLocal && wb.Sel.Values.GetValueOrDefault("background") == "transparent"
+            ? LocalRequiresOpaque + " Escolha outro fundo na ficha da personagem." : null);
+        cloudModel.Visibility = qualityCell.Visibility = IsLocal ? Visibility.Collapsed : Visibility.Visible;
+        localModel.Visibility = IsLocal ? Visibility.Visible : Visibility.Collapsed;
+        localModel.ToolTip = localModel.SelectedItem is ComboBoxItem selected ? selected.Content : null;
+        providerNote.Text = IsLocal
+            ? (providerIssue ?? (Simulated ? "GPU local simulada" : LocalGeneration.Status)) +
+                " · Fundo opaco, até uma imagem de referência. Resolução automática · tamanho final do formato."
+            : Fake ? "OpenAI simulada. As imagens são desenhadas pelo app."
+                : providerIssue ?? "Os pedidos são enviados à OpenAI.";
+        if (generateIssue is not null && generateIssue != providerIssue)
+            providerNote.Text += " " + generateIssue;
+        Ui.SetText(generate, (n == 1 ? "Gerar imagem" : $"Gerar {n} imagens") + EstimateSuffix(Pricing.Estimate(Quality, Pricing.Sizes[FormatNow], n)));
+        generate.IsEnabled = !busy && generateIssue is null;
+        generate.ToolTip = generateIssue;
         var apply = promptPanel.ApplyButton;
-        Ui.SetText(apply, "Aplicar nesta imagem  ·  ~" + Pricing.Money(Pricing.Estimate(Chosen(quality), current?.Size ?? Pricing.Sizes[FormatNow], 1), api.Fake) + " + entrada");
-        apply.IsEnabled = current != null && !busy && api.HasKey;
-        apply.ToolTip = current != null ? "Manda a imagem escolhida e o pedido de ajuste para a API" : "Gere ou escolha uma imagem primeiro";
+        Ui.SetText(apply, "Aplicar nesta imagem" + EstimateSuffix(Pricing.Estimate(Quality, current?.InputSize ?? Pricing.Sizes[FormatNow], 1), hasImageInput: true));
+        var editIssue = providerIssue ?? (current is null ? "Gere ou escolha uma imagem primeiro"
+            : IsLocal && current.Background == "transparent" ? LocalRequiresOpaque : null);
+        apply.IsEnabled = !busy && editIssue is null;
+        apply.ToolTip = editIssue ?? $"Envia {(current?.IsUpscaled == true ? "a imagem original" : "a imagem")} e o ajuste para {(IsLocal ? "o ComfyUI" : "a OpenAI")}.";
+        ToolTipService.SetShowOnDisabled(generate, true);
+        ToolTipService.SetShowOnDisabled(apply, true);
         var tta = ttaChip.IsChecked == true;
-        var done = current is null ? null : store.UpscaledPath(current, scale, tta);
-        var name = $"{scale}x" + (tta ? " com TTA" : "");
+        var done = current is null || current.IsUpscaled ? null : store.UpscaledPath(current, scale, tta);
+        var name = $"{scale}×" + (tta ? " com TTA" : "");
         Ui.SetText(upscale, done is null ? "Ampliar " + name : "Abrir " + name);
-        upscale.IsEnabled = !busy && current != null;
+        upscale.IsEnabled = !busy && current is { IsUpscaled: false };
         var size = current is null ? "" : SizeTimes(current.ShownSize, scale);
-        upscale.ToolTip = done ?? $"Limpa a transparência e amplia {name}{size} com o Real-ESRGAN, no seu PC (não custa nada)";
+        upscale.ToolTip = current?.IsUpscaled == true ? "Escolha a imagem original para ampliar."
+            : done ?? $"Limpa a transparência e amplia {name}{size} com o Real-ESRGAN no seu PC";
+        ToolTipService.SetShowOnDisabled(upscale, true);
+        openImage.IsEnabled = current is not null;
     }
 
     void Say(string text, bool error = false)
@@ -204,40 +344,74 @@ internal sealed class StudioPanel : UserControl
         message.Foreground = Ui.Res<Brush>(error ? "Error" : "Muted");
     }
 
+    void ShowUpscaleWarning(string text)
+    {
+        upscaleWarning.Text = text;
+        upscaleWarning.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    UpscaleOptions SelectedUpscale() => new(scale, ttaChip.IsChecked == true);
+
+    void UpscaleSettingsChanged()
+    {
+        if (loadingSettings) return;
+        gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
+        RefreshLabels();
+        SaveSettings();
+    }
+
     /* ------------------------------------------------------------- actions */
 
     internal async Task Generate()
     {
-        if (busy) return;
-        var request = Generation.New(wb.Sel.Clone(), wb.PromptText, Chosen(model), Chosen(quality), int.Parse(Chosen(count)), wb.ManualPrompt is not null);
-        await Run("Gerando", request);
+        if (!generate.IsEnabled) return;
+        var request = Generation.New(wb.Sel.Clone(), wb.PromptText, Model, Quality, int.Parse(Chosen(count)), wb.ManualPrompt is not null);
+        await Run("Gerando", request, gen.CaptureOptions());
     }
 
     internal async Task ApplyEdit()
     {
         if (busy) return;
-        if (current is null) { Say("Gere ou escolha uma imagem primeiro.", error: true); return; }
+        if (current is not { } source) { Say("Gere ou escolha uma imagem primeiro.", error: true); return; }
+        if (!promptPanel.ApplyButton.IsEnabled) return;
         // the request as it reads in the quick-edit box, which may have been edited by hand
         var req = promptPanel.EditText;
         if (req.Length == 0) { Say("Nada mudou desde esta imagem: troque alguma opção primeiro.", error: true); return; }
-        await Run("Ajustando", await Generation.EditOf(current, req, wb.Sel.Clone(), Chosen(model), Chosen(quality)));
+        var options = gen.CaptureOptions();
+        try { await Run("Ajustando", await Generation.EditOf(source, req, wb.Sel.Clone(), Model, Quality), options); }
+        catch (StudioException e) { Say(e.Message, error: true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        { Say("Não deu para ler a imagem: " + e.Message, error: true); }
     }
 
-    async Task Run(string label, ImageRequest request)
+    async Task Run(string label, ImageRequest request, GenerationOptions options)
     {
+        ShowUpscaleWarning("");
         busy = true;
         RefreshLabels();
         var started = DateTime.Now;
-        tick = () => Say($"{label}… {(int)(DateTime.Now - started).TotalSeconds} s (pode levar até 2 minutos)");
+        var local = LocalGeneration.IsLocal(request.Body["model"]!.GetValue<string>());
+        var localLabel = LocalGeneration.Enabled ? "GPU local" : "GPU local simulada";
+        tick = () =>
+        {
+            Say($"{label}… {(int)(DateTime.Now - started).TotalSeconds} s" + (local ? $" · {localLabel}" : ""));
+            if (local && IsLocal) RefreshLabels();
+        };
         tick();
         ticker.Start();
         try
         {
-            var outcome = await gen.Run(request); // the gallery reloads as each image is saved
-            SetCurrent(outcome.Images[0]);
-            wb.SetBaseline(request.Selection);
+            var outcome = await gen.Run(request, options); // the gallery reloads as each image is saved
+            var activeFolder = OutputFolderSettings.Same(options.Folder, store.Folder);
+            if (activeFolder)
+            {
+                SetCurrent(outcome.Images[0]);
+                wb.SetBaseline(request.Selection);
+            }
             var many = outcome.Images.Count > 1 ? $" pelas {outcome.Images.Count} imagens" : "";
-            Say($"Pronto: {Pricing.Money(outcome.Cost, api.Fake)}{many}. Nesta sessão: {Pricing.Money(gen.Spent, api.Fake)}.");
+            var completion = local ? $"Pronto{many} · {localLabel}."
+                : $"Pronto: {Pricing.Money(outcome.Cost, api.Fake)}{many}. Nesta sessão: {Pricing.Money(gen.Spent, api.Fake)}.";
+            Say(activeFolder ? completion : completion + $" Arquivos salvos em {options.Folder}.");
         }
         catch (StudioException e) { Say(e.Message, error: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException)
@@ -269,25 +443,25 @@ internal sealed class StudioPanel : UserControl
 
     internal async Task Upscale()
     {
-        if (busy || current is null) return;
-        var tta = ttaChip.IsChecked == true;
-        if (store.UpscaledPath(current, scale, tta) is { } existing) { Open(existing); return; }
+        if (busy || current is not { IsUpscaled: false } original) return;
+        var options = SelectedUpscale();
+        if (store.UpscaledPath(original, options.Scale, options.Tta) is { } existing) { Open(existing); return; }
         busy = true;
+        ShowUpscaleWarning("");
         RefreshLabels();
-        var name = $"{scale}x" + (tta ? " com TTA" : "");
+        var name = $"{options.Scale}×" + (options.Tta ? " com TTA" : "");
         var started = DateTime.Now;
         tick = () => Say($"Limpando a transparência e ampliando {name}… {(int)(DateTime.Now - started).TotalSeconds} s");
         tick();
         ticker.Start();
         try
         {
-            var dest = await Upscaler.Upscale(current.Path, store.UpscaleFolder(scale, tta), scale, tta);
+            var dest = await gen.Upscaling.Run(original, options);
             Say($"{name} pronto em {(int)(DateTime.Now - started).TotalSeconds} s: {dest}");
         }
-        catch (StudioException e) { Say(e.Message, error: true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or NotSupportedException)
+        catch (Exception e) when (ImageUpscaling.CanReport(e))
         {
-            Say("A ampliação não saiu: " + e.Message, error: true);
+            Say("A ampliação falhou. A imagem original foi mantida. " + e.Message, error: true);
         }
         finally
         {
@@ -332,6 +506,18 @@ internal sealed class StudioPanel : UserControl
         MarkCurrent();
     }
 
+    void ImageSaved(StoredImage image)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ImageSaved(image));
+            return;
+        }
+        if (!OutputFolderSettings.Same(image.Folder, store.Folder)) return;
+        LoadGallery();
+        RefreshLabels();
+    }
+
     void MarkCurrent()
     {
         foreach (var b in thumbs.Children.OfType<Border>())
@@ -357,9 +543,9 @@ internal sealed class StudioPanel : UserControl
         picture.Source = img is null ? null : Png.Load(img.Path);
         caption.Text = img is null ? "" :
             (img.NpcCaption is { } npc ? npc + "  ·  " : "") +
-            $"{img.KindName}  ·  {Pricing.Models.GetValueOrDefault(img.Model, img.Model)}  ·  {img.Quality}  ·  {img.ShownSize}" +
-            (img.CostUsd is { } cost ? "  ·  " + Pricing.Money(cost, api.Fake) : "");
-        captionActions.Visibility = upscaleBar.Visibility = img is null ? Visibility.Collapsed : Visibility.Visible;
+            $"{img.KindName}  ·  {(img.IsUpscaled ? "Real-ESRGAN" : ModelName(img.Model))}  ·  {img.ShownSize}" +
+            (img.IsUpscaled ? "" : LocalGeneration.IsLocal(img.Model) ? "  ·  GPU local" : $"  ·  {QualityName(img.Quality)}" +
+                (img.CostUsd is { } cost ? "  ·  " + Pricing.Money(cost, api.Fake) : ""));
         MarkCurrent();
         SaveSettings();
         RefreshLabels();
@@ -393,8 +579,50 @@ internal sealed class StudioPanel : UserControl
 
     void ShowInFolder()
     {
-        if (current is null) Process.Start(new ProcessStartInfo(store.Folder) { UseShellExecute = true });
-        else Process.Start("explorer.exe", $"/select,\"{current.Path}\"");
+        try
+        {
+            if (current is null) Open(store.Folder);
+            else Process.Start("explorer.exe", $"/select,\"{current.Path}\"");
+        }
+        catch (System.ComponentModel.Win32Exception e) { Say("Não foi possível abrir a pasta. " + e.Message, error: true); }
+    }
+
+    void ChooseOutput()
+    {
+        if (!store.Output.CanChange) return;
+        var dialog = new OpenFolderDialog { Title = "Escolher pasta de saída", InitialDirectory = store.Folder };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true) SetOutput(dialog.FolderName);
+    }
+
+    void SetOutput(string? folder)
+    {
+        try
+        {
+            store.Output.Set(folder);
+            if (store.Output.Notice is null) Say($"Pasta de saída: {store.Folder}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or StudioException)
+        { Say("Não foi possível alterar a pasta de saída. " + e.Message, error: true); }
+    }
+
+    void OutputChanged()
+    {
+        if (current is { } image && !OutputFolderSettings.Same(image.Folder, store.Folder))
+        {
+            SetCurrent(null);
+            if (!busy) Say("");
+        }
+        LoadGallery();
+        RefreshOutput();
+    }
+
+    void RefreshOutput()
+    {
+        outputButton.ToolTip = $"Pasta de saída: {store.Folder}" +
+            (store.Output.CanChange ? "" : "\nDefinida para esta sessão pela opção --out.");
+        resetOutput.IsEnabled = store.Output.Preferred is not null;
+        outputNotice.Text = store.Output.Notice ?? "";
+        outputNotice.Visibility = outputNotice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     static DrawingBrush Checker()
@@ -414,26 +642,43 @@ internal sealed class StudioPanel : UserControl
 
     void LoadSettings()
     {
+        loadingSettings = true;
         try
         {
             if (!File.Exists(SettingsFile)) return;
             using var doc = JsonDocument.Parse(File.ReadAllText(SettingsFile));
             var r = doc.RootElement;
-            if (r.TryGetProperty("model", out var m)) Ui.Select(model, t => t is KeyValuePair<string, string> kv && kv.Key == m.GetString());
-            if (r.TryGetProperty("quality", out var q)) Ui.Select(quality, t => (string?)t == q.GetString());
+            if (r.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String && Pricing.Models.ContainsKey(m.GetString()!))
+                SelectModel(cloudModel, m.GetString());
+            if (r.TryGetProperty("localModel", out var lm) && lm.ValueKind == JsonValueKind.String && lm.GetString() is { Length: > 0 } savedModel)
+                SelectModel(localModel, savedModel);
+            if (r.TryGetProperty("provider", out var p) && p.ValueKind == JsonValueKind.String && p.GetString() is "openai" or "local")
+                SelectModel(provider, p.GetString());
+            if (r.TryGetProperty("quality", out var q) && q.ValueKind == JsonValueKind.String && Pricing.Qualities.Contains(q.GetString()))
+                Ui.Select(quality, t => (string?)t == q.GetString());
             if (r.TryGetProperty("scale", out var sc) && sc.TryGetInt32(out var s) && scales.FirstOrDefault(x => (int)x.Tag == s) is { } radio) radio.IsChecked = true;
             if (r.TryGetProperty("tta", out var tt)) ttaChip.IsChecked = tt.ValueKind == JsonValueKind.True;
-            if (r.TryGetProperty("current", out var cur) && store.Get(cur.GetString()) is { } img) SetCurrent(img);
+            if (r.TryGetProperty("automaticUpscale", out var au)) automatic.IsChecked = au.ValueKind == JsonValueKind.True;
+            if (r.TryGetProperty("current", out var cur) && ImageStore.GetAt(store.Folder, cur.GetString()) is { } img) SetCurrent(img);
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidOperationException) { }
+        finally { loadingSettings = false; }
     }
+
+    static void SelectModel(ComboBox combo, string? id) => Ui.Select(combo, item => item is KeyValuePair<string, string> kv && kv.Key == id);
 
     void SaveSettings()
     {
+        if (loadingSettings) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
-            var json = new JsonObject { ["model"] = Chosen(model), ["quality"] = Chosen(quality), ["scale"] = scale, ["tta"] = ttaChip.IsChecked == true, ["current"] = current?.Id };
+            var json = new JsonObject
+            {
+                ["provider"] = Chosen(provider), ["model"] = Chosen(cloudModel), ["localModel"] = Chosen(localModel),
+                ["quality"] = Chosen(quality), ["scale"] = scale, ["tta"] = ttaChip.IsChecked == true,
+                ["automaticUpscale"] = automatic.IsChecked == true, ["current"] = current?.Id
+            };
             File.WriteAllText(SettingsFile, json.ToJsonString());
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

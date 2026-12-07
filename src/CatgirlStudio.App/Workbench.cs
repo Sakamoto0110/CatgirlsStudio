@@ -22,8 +22,38 @@ internal sealed class Workbench
 
     readonly Random random = new();
     readonly bool transient;
+    readonly GraphDice? dice;
+    long rollRevision;
+    bool useWeights;
+    string temperature = "normal";
+    public bool UseGraphWeights
+    {
+        get => useWeights && dice is not null;
+        set
+        {
+            if (dice is null || useWeights == value) return;
+            useWeights = value;
+            WeightStatus = value ? "Pesos v4 ativos nos próximos sorteios" : "";
+            Save();
+            NotifyRollInputChanged();
+        }
+    }
+    public string WeightTemperature
+    {
+        get => temperature;
+        set
+        {
+            if (value == temperature || value is not ("low" or "normal" or "high" or "chaos")) return;
+            temperature = value;
+            WeightStatus = "";
+            Save();
+            NotifyRollInputChanged();
+        }
+    }
+    public string WeightStatus { get; private set; } = "";
 
     public PromptEngine Engine { get; }
+    internal StudioSelectionBridge SelectionRules => Engine.SelectionRules;
     public Catalog Catalog => Engine.Catalog;
     /// <summary>The outfit rules (data/outfits.json); {{outfit}} comes from here.</summary>
     public OutfitEngine Outfit => (OutfitEngine)Engine.Provider!;
@@ -48,11 +78,12 @@ internal sealed class Workbench
     /// <summary>Raised after any change to the selection, locks or baseline.</summary>
     public event Action? Changed;
 
-    public Workbench(PromptEngine engine, bool transient = false)
+    public Workbench(PromptEngine engine, bool transient = false, GraphDice? dice = null)
     {
+        this.dice = dice;
         Engine = engine;
         this.transient = transient;
-        Sel = engine.DefaultSelection();
+        Sel = SelectionRules.Defaults();
         if (!transient) Restore();
         Result = engine.Build(Sel);
     }
@@ -61,7 +92,7 @@ internal sealed class Workbench
     {
         Sel = selection.Clone();
         Locks.Clear();
-        Locks.UnionWith(locks.Select(key => key.StartsWith("attributes.", StringComparison.Ordinal) ? key[11..] : key));
+        Locks.UnionWith(SelectionRules.EditorLocks(locks));
         Update(save: false);
     }
 
@@ -71,6 +102,12 @@ internal sealed class Workbench
     {
         Result = Engine.Build(Sel);
         if (save) Save();
+        NotifyRollInputChanged();
+    }
+
+    void NotifyRollInputChanged()
+    {
+        rollRevision++;
         Changed?.Invoke();
     }
 
@@ -78,46 +115,25 @@ internal sealed class Workbench
 
     public void SelectPrefab(string id)
     {
-        Sel.PrefabId = Engine.FindPrefab(id).Id;
-        ApplyPrefabDefaults(Prefab);
+        Sel = WithPose(id);
         Update();
-    }
-
-    void ApplyPrefabDefaults(Prefab prefab) => ApplyPrefabDefaults(prefab, Sel);
-
-    void ApplyPrefabDefaults(Prefab prefab, Selection into)
-    {
-        // the mascot format belongs to the mascot prefab; leaving it goes back to the portrait format
-        if (!prefab.Defaults.ContainsKey("format") && into.Values.GetValueOrDefault("format") == "mascot" && !Locks.Contains("format"))
-            into.Values["format"] = "portrait";
-        foreach (var (name, value) in prefab.Defaults)
-            if (!Locks.Contains(name)) Engine.ApplyDefault(name, value, into);
     }
 
     /// <summary>The current fields with another pose, as picking that pose would leave them:
     /// the pose's defaults apply, locked fields stay. Nothing on screen changes.</summary>
-    public Selection WithPose(string prefabId)
-    {
-        var s = Sel.Clone();
-        var prefab = Engine.FindPrefab(prefabId);
-        s.PrefabId = prefab.Id;
-        ApplyPrefabDefaults(prefab, s);
-        return s;
-    }
+    public Selection WithPose(string prefabId) => SelectionRules.WithPose(Sel, Locks, prefabId);
+
+    public Selection ApplyVariant(string field, string id) => SelectionRules.ApplyVariant(Sel, Locks, field, id);
 
     public void SetValue(string name, string id)
     {
-        Sel.Values[name] = id;
+        Sel = SelectionRules.SetValue(Sel, name, id);
         Update();
     }
 
     /// <summary>An outfit value ("outfit.mode", "outfit.top", "outfit.top.color"...): the outfit
     /// editor only offers what the piece allows, and the engine re-checks it when reading.</summary>
-    public void SetOutfit(string key, string value)
-    {
-        Sel.Values[key] = value;
-        Update();
-    }
+    public void SetOutfit(string key, string value) => SetValue(key, value);
 
     /// <summary>The prompt typed by hand. Typing it back to the built text drops the edit.</summary>
     public void EditPrompt(string text)
@@ -129,7 +145,7 @@ internal sealed class Workbench
             ManualPrompt = text;
         }
         Save();
-        Changed?.Invoke();
+        NotifyRollInputChanged();
     }
 
     /// <summary>Back to the prompt built from the fields.</summary>
@@ -137,101 +153,147 @@ internal sealed class Workbench
     {
         DropManual();
         Save();
-        Changed?.Invoke();
+        NotifyRollInputChanged();
     }
 
     void DropManual() => (ManualPrompt, manualBase) = (null, null);
 
     public void SetCustom(string name, string text)
     {
-        Sel.Custom[name] = text;
+        Sel = SelectionRules.SetCustom(Sel, name, text);
         Update();
     }
 
     /// <summary>Multi-choice: turns an option on or off; options sharing a slot exclude each other.</summary>
     public void ToggleOption(string name, OptionDef opt)
     {
-        var def = Catalog.Vars[name];
-        var current = Sel.Lists.GetValueOrDefault(name) ?? [];
-        var next = current.Where(id => id != opt.Id).ToList();
-        if (next.Count == current.Count)
-        {
-            if (opt.Slot is { } slot) next = next.Where(id => def.Find(id)?.Slot != slot).ToList();
-            next.Add(opt.Id);
-        }
-        Sel.Lists[name] = next;
+        Sel = SelectionRules.ToggleOption(Sel, name, opt.Id);
         Update();
     }
 
     public void ToggleLock(string name)
     {
-        if (!Locks.Remove(name)) Locks.Add(name);
+        SelectionRules.ToggleLock(Locks, name);
         Update();
     }
 
     /// <summary>Locks these fields (an NPC's identity), so poses and the dice leave them alone.</summary>
     public void Lock(IEnumerable<string> names)
     {
-        foreach (var n in names) Locks.Add(n);
+        SelectionRules.AddLocks(Locks, names);
         Update();
     }
 
     public void Randomize(string name)
     {
-        if (transient && BodyMorphology.IsField(name) && SceneSelections.IsLocked(Locks, name)) return;
-        SetRandom(name);
+        if (UseGraphWeights && SelectionRules.IsLocked(Locks, name)) return;
+        WeightStatus = "";
+        var next = UseGraphWeights && dice!.Supports(name)
+            ? Pick(Choices(name))
+            : SelectionRules.Roll(Sel, name, Locks, random, transient, Outfit.Randomize);
+        if (next is null) return;
+        if (UseGraphWeights && !dice!.Supports(name)) WeightStatus = "Campo sem pesos v4 · sorteio padrão";
+        Sel = next;
         Update();
+    }
+
+    IEnumerable<Selection> Choices(string name)
+    {
+        var variable = Catalog.Vars[name];
+        if (!variable.Multi)
+        {
+            foreach (var option in variable.Options)
+                yield return SelectionRules.SetValue(Sel, name, option.Id);
+            yield break;
+        }
+        // Use native slot-aware proposals, retaining multiplicity as the prior.
+        for (var i = 0; i < 16; i++)
+            yield return SelectionRules.Roll(Sel, name, Locks, random)!;
+    }
+
+    Selection Pick(IEnumerable<Selection> choices)
+    {
+        try
+        {
+            var outcome = dice!.Draw(choices, temperature, random);
+            if (outcome.Spread > 0 && temperature != "chaos") influenced++;
+            WeightStatus = temperature == "chaos" ? "Caos · chances uniformes" :
+                outcome.Spread == 0 ? "Mesmo peso nas opções elegíveis" :
+                $"v4 · {outcome.Eligible} opções · {outcome.Evidence} conexões na escolha";
+            return outcome.Selection;
+        }
+        catch (Exception e) when (e is InvalidOperationException or InvalidDataException or ArgumentException or JsonException)
+        {
+            skipped++;
+            WeightStatus = "Sem avaliação válida · escolha mantida";
+            return Sel;
+        }
+    }
+
+    int influenced, skipped;
+
+    /// <summary>Run large domains on a private selection, then publish once on the dispatcher.</summary>
+    internal async Task<bool> RollFromToolbar(bool pose)
+    {
+        var revision = rollRevision;
+        var selection = Sel.Clone();
+        var locks = Locks.ToArray();
+        var useGraphWeights = UseGraphWeights;
+        var mode = temperature;
+        var scratch = await Task.Run(() =>
+        {
+            var work = new Workbench(Engine, transient: true, dice: dice)
+            {
+                Sel = selection, useWeights = useGraphWeights, temperature = mode
+            };
+            work.Locks.UnionWith(locks);
+            if (pose) work.RandomPose(); else work.RandomizeAll();
+            return work;
+        });
+        if (rollRevision != revision || !Locks.SetEquals(locks)) return false;
+        Sel = scratch.Sel;
+        WeightStatus = scratch.WeightStatus;
+        Update();
+        return true;
     }
 
     /// <summary>Re-rolls every reached, unlocked field (three passes, so fields a new choice opens get
     /// rolled too). The species stays: a cat-girl does not turn human by chance (its own dice still rolls it).</summary>
     public void RandomizeAll()
     {
-        var touched = new HashSet<string> { PromptEngine.SpeciesVar };
-        for (var pass = 0; pass < 3; pass++)
-            foreach (var name in Engine.Build(Sel).Used)
-                if (!Locks.Contains(name) && touched.Add(name)) SetRandom(name);
+        influenced = skipped = 0;
+        WeightStatus = "";
+        var touched = new List<string>();
+        for (var pass = 0; ; pass++)
+        {
+            var (fields, morePasses) = SelectionRules.RollFields(Engine.Build(Sel).Used, Locks, touched, pass);
+            foreach (var name in fields)
+                Sel = UseGraphWeights && dice!.Supports(name)
+                    ? Pick(Choices(name))
+                    : SelectionRules.Roll(Sel, name, Locks, random, rollOutfit: Outfit.Randomize)!;
+            touched.AddRange(fields);
+            if (!morePasses) break;
+        }
+        if (UseGraphWeights)
+            WeightStatus = $"v4 · {influenced} campos com chances ajustadas" +
+                (skipped == 0 ? "" : $" · {skipped} mantidos sem avaliação");
         Update();
-    }
-
-    void SetRandom(string name)
-    {
-        if (name == OutfitEngine.Var)
-        {
-            Outfit.Randomize(Sel, random);
-            return;
-        }
-        var def = Catalog.Vars[name];
-        if (!def.Multi)
-        {
-            Sel.Values[name] = def.Options[random.Next(def.Options.Count)].Id;
-            return;
-        }
-        // up to two, never two from the same slot
-        var count = random.Next(3);
-        var picked = new List<string>();
-        var slots = new HashSet<string>();
-        foreach (var o in def.Options.OrderBy(_ => random.Next()))
-        {
-            if (picked.Count >= count) break;
-            if (o.Slot is { } s && !slots.Add(s)) continue;
-            picked.Add(o.Id);
-        }
-        Sel.Lists[name] = picked;
     }
 
     public void RandomPose()
     {
-        var others = Catalog.Prefabs.Where(p => p.Id != Sel.PrefabId).ToList();
-        SelectPrefab(others[random.Next(others.Count)].Id);
+        if (UseGraphWeights && (Locks.Contains("pose") || Locks.Contains("pose.prefabId"))) return;
+        Sel = UseGraphWeights ? Pick(Catalog.Prefabs.Where(p => p.Id != Sel.PrefabId).Select(p => WithPose(p.Id)))
+            : SelectionRules.RollPose(Sel, Locks, random);
+        Update();
     }
 
     public void Reset()
     {
         Locks.Clear();
         DropManual();
-        Sel = Engine.DefaultSelection();
-        ApplyPrefabDefaults(Prefab);
+        Sel = SelectionRules.Defaults();
+        Sel = WithPose(Sel.PrefabId);
         Update();
     }
 
@@ -248,22 +310,7 @@ internal sealed class Workbench
 
     /// <summary>A saved selection (favorite, image) filled in the way loading it fills the fields.
     /// Nothing on screen changes.</summary>
-    public Selection Resolve(Selection s)
-    {
-        var next = Engine.DefaultSelection(Engine.FindPrefab(s.PrefabId).Id);
-        // the outfit starts from its defaults: a property the saved selection left at its
-        // default (and so did not store) must not keep the value picked since
-        // who she is comes from the saved selection alone: a field it predates (species, the face
-        // fields) takes its default, so an older one comes back as the cat-girl it was
-        var identity = Catalog.IdentityVars.Select(v => v.Key).ToHashSet();
-        foreach (var (k, v) in Sel.Values) if (!k.StartsWith("outfit.") && !identity.Contains(k)) next.Values[k] = v;
-        foreach (var (k, v) in Sel.Lists) if (!identity.Contains(k)) next.Lists[k] = [.. v];
-        foreach (var (k, v) in s.Values) next.Values[k] = v;
-        foreach (var (k, v) in s.Lists) next.Lists[k] = [.. v];
-        next.Custom.Clear();
-        foreach (var (k, v) in s.Custom) next.Custom[k] = v;
-        return next;
-    }
+    public Selection Resolve(Selection s) => SelectionRules.Resolve(Sel, s);
 
     /// <summary>The current selection becomes the base the quick edit compares against.</summary>
     public void MarkSent() => SetBaseline(Sel);
@@ -304,22 +351,24 @@ internal sealed class Workbench
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(StateFile));
                 var root = doc.RootElement;
-                if (root.TryGetProperty("selection", out var sel)) LoadInto(Selection.FromJson(sel, Engine));
+                useWeights = root.TryGetProperty("useGraphWeights", out var enabled) && enabled.ValueKind == JsonValueKind.True;
+                if (root.TryGetProperty("weightTemperature", out var mode) && mode.ValueKind == JsonValueKind.String &&
+                    mode.GetString() is "low" or "normal" or "high" or "chaos") temperature = mode.GetString()!;
+                if (root.TryGetProperty("selection", out var sel)) Sel = SelectionRules.Restore(SelectionRules.ReadLegacy(sel));
                 if (root.TryGetProperty("locks", out var locks))
-                    foreach (var l in locks.EnumerateArray())
-                        if (l.GetString() is { } n && (n == OutfitEngine.Var || Catalog.Vars.ContainsKey(n))) Locks.Add(n);
-                if (root.TryGetProperty("baseline", out var b) && b.ValueKind == JsonValueKind.Object) Baseline = Selection.FromJson(b, Engine);
+                    Locks.UnionWith(SelectionRules.RestoreLocks(locks));
+                if (root.TryGetProperty("baseline", out var b) && b.ValueKind == JsonValueKind.Object) Baseline = SelectionRules.ReadLegacy(b);
                 if (root.TryGetProperty("manualPrompt", out var mp) && mp.ValueKind == JsonValueKind.String)
                 {
                     ManualPrompt = mp.GetString();
                     manualBase = root.TryGetProperty("manualBase", out var mb) && mb.ValueKind == JsonValueKind.String ? mb.GetString() : null;
                 }
             }
-            else ApplyPrefabDefaults(Prefab);
+            else Sel = WithPose(Sel.PrefabId);
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            ApplyPrefabDefaults(Prefab); // a broken state file just means starting fresh
+            Sel = WithPose(Sel.PrefabId); // a broken state file just means starting fresh
         }
         try
         {
@@ -329,7 +378,7 @@ internal sealed class Workbench
                 foreach (var f in doc.RootElement.EnumerateArray())
                     Favorites.Add(new Favorite(
                         f.GetProperty("name").GetString() ?? "",
-                        Selection.FromJson(f.GetProperty("selection"), Engine),
+                        SelectionRules.ReadLegacy(f.GetProperty("selection")),
                         f.TryGetProperty("at", out var at) && at.TryGetDateTimeOffset(out var when) ? when : DateTimeOffset.Now,
                         f.TryGetProperty("prompt", out var fp) && fp.ValueKind == JsonValueKind.String ? fp.GetString() : null));
             }
@@ -340,19 +389,13 @@ internal sealed class Workbench
         }
     }
 
-    void LoadInto(Selection s)
-    {
-        Sel = Engine.DefaultSelection(Engine.FindPrefab(s.PrefabId).Id);
-        foreach (var (k, v) in s.Values) Sel.Values[k] = v;
-        foreach (var (k, v) in s.Lists) Sel.Lists[k] = v;
-        foreach (var (k, v) in s.Custom) Sel.Custom[k] = v;
-    }
-
     void Save()
     {
         if (transient) return;
         var state = new JsonObject
         {
+            ["useGraphWeights"] = UseGraphWeights,
+            ["weightTemperature"] = temperature,
             ["selection"] = Sel.ToJson(),
             ["locks"] = new JsonArray(Locks.Select(l => (JsonNode)JsonValue.Create(l)).ToArray()),
             ["baseline"] = Baseline?.ToJson(),

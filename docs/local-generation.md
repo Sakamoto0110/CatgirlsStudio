@@ -1,0 +1,44 @@
+# Local GPU generation
+
+Launch the Windows x64 Studio and select **GPU local** under **Provedor**.
+Pick the checkpoint under **Modelo**. Studio saves the provider choice.
+The first request starts ComfyUI in the background. No browser is needed.
+The normal launch uses the chosen provider when you submit a request.
+Use `--simulate` (or its alias `--fake`) to simulate both providers.
+
+## Runtime
+
+Studio reads `D:\LLMs\configurations\models_manifest.json` and checks for
+the checkpoint files and any external VAE. The validated profiles are SD 1.5,
+SDXL Base 1.0, Pony V6 XL, Illustrious XL 0.1, NoobAI XL 1.1 and Realistic
+Vision 6.0. Keep the installed PowerShell 7 launcher and Python environment
+in place. Studio reuses a CUDA server at `127.0.0.1:8188` or runs
+`D:\LLMs\runtimes\start_comfyui.ps1` hidden. Only a process tree started
+by Studio is stopped on exit. A local failure never triggers a cloud request.
+Check `D:\LLMs\logs` for startup or out-of-memory errors.
+
+Local jobs run serially. Use opaque backgrounds and at most one PNG input.
+Editing uses image-to-image diffusion with denoise 0.72. Results can retain
+old details or change identity. A single reference is not an identity lock.
+Automatic prompts are adapted for CLIP. Hand edits keep the user's text.
+The model profile sets the sampling pixel budget. Studio preserves aspect
+ratio to the nearest latent grid and uses Lanczos to deliver the selected
+output size. Resizing does not add native detail.
+
+The gallery sidecar records transport, original prompt, actual conditioning,
+seed, sampling dimensions, resize method and model settings. The manifest
+digest identifies the declared checkpoint. For local jobs, the sidecar's
+`costUsd` field is zero.
+ComfyUI can retain history and temporary previews. After successful edits,
+Studio removes its own matching upload in the configured input folder.
+Interrupted requests may leave input files behind.
+
+## Verification
+
+Use fresh, separate state and output paths. To exercise the WPF controls
+without showing a window or using the network, pass
+`--simulate --checkpoint-report report.json --data state --out images`.
+For a real NoobAI generation and single-image edit replace `--simulate` with
+`--local-smoke`. The test uses a cloud spy and fails on a cloud call.
+The JSON report includes weight checks and generation results. A PNG next
+to it shows the controls when the local models are available.

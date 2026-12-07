@@ -34,13 +34,8 @@ def run(args):
     for name in ("zero", "one", "two", "three", "conflict", "legacy-migrated", "locked-covered"):
         result = call("evaluate", name)
         expected = read(evidence / f"{name}-effective.json")
-        effective = result["effectiveScene"]
-        characters, relations = effective["characters"], effective["interactions"]
-        assert effective["activeCharacterIds"] == expected["active"], name
+        compare(result["effectiveScene"], expected, name)
         assert result["counts"]["storedCharacters"] == expected["stored"], name
-        assert {key: v["action"]["actionId"] for key, v in characters.items() if "action" in v} == expected["actions"], name
-        assert {key: v["typeId"] for key, v in relations.items()} == expected["interactions"], name
-        assert {key: v["response"]["typeId"] for key, v in relations.items() if "response" in v} == expected["responses"], name
         cases[name] = result["counts"]
         (args.output / (name + ".json")).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 
@@ -53,8 +48,9 @@ def run(args):
     query = {"mode": "count", "scopes": [{"field": "attributes.idlePose", "values": ["front", "behind"]}]}
     count_a = call("query", "two", {**query, "owner": a})
     count_b = call("query", "two", {**query, "owner": b})
-    assert count_a["countExact"] and count_a["effectiveCount"] == "1"
-    assert count_b["countExact"] and count_b["effectiveCount"] == "2"
+    expected_counts = studio.get("expectedInstanceCounts", {"first": "1", "second": "2"})
+    assert count_a["countExact"] and count_a["effectiveCount"] == expected_counts["first"]
+    assert count_b["countExact"] and count_b["effectiveCount"] == expected_counts["second"]
     cancelled = call("query", "two", {**query, "owner": a, "cancel": True})
     assert cancelled["status"] == "UNKNOWN"
     covered = "outfit.slots.legs.pieceId"
@@ -64,11 +60,38 @@ def run(args):
     query = {"owner": a, "scopes": [{"field": covered}], "contains": {covered: "thighhigh"}}
     containment = call("query", "locked-covered", query)
     assert containment["status"] == "UNSAT"
+    replays = 0
+    frozen = evidence / "replay-251-offline.json"
+    if frozen.is_file():
+        for row in read(frozen)["cases"]:
+            snapshot = row["result"]
+            path = args.output / "replay-draft.json"
+            path.write_text(snapshot["document"], encoding="utf-8")
+            result = subprocess.run([str(cli), str(catalog), "evaluate", str(path.resolve())],
+                                    check=True, capture_output=True)
+            expected = {"active": json.loads(snapshot["document"])["activeCharacterIds"],
+                        "actions": snapshot["effectiveActions"], "interactions": snapshot["effectiveInteractions"],
+                        "responses": snapshot["effectiveResponses"], "attention": snapshot["effectiveAttention"]}
+            compare(json.loads(result.stdout)["effectiveScene"], expected, row["id"])
+            replays += 1
+
     report = {"status": "passed", "catalogRef": studio["catalogRef"], "hashes": studio["hashes"], "cases": cases,
+              "archivedDrafts": replays,
               "instanceCounts": {"first": count_a["effectiveCount"], "second": count_b["effectiveCount"]},
               "cancellation": cancelled["status"], "coveredRawLock": field, "effectiveContainment": containment["status"]}
     (args.output / "parity.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
+
+
+def compare(effective, expected, name):
+    characters, relations = effective["characters"], effective["interactions"]
+    assert effective["activeCharacterIds"] == expected["active"], (name, "active participants")
+    assert {key: v["action"]["actionId"] for key, v in characters.items() if "action" in v} == expected["actions"], (name, "actions")
+    assert {key: v["typeId"] for key, v in relations.items()} == expected["interactions"], (name, "interactions")
+    assert {key: v["response"]["typeId"] for key, v in relations.items() if "response" in v} == expected["responses"], (name, "responses")
+    if "attention" in expected:
+        actual = {key: v["actorContext"]["attention"] for key, v in characters.items() if "attention" in v.get("actorContext", {})}
+        assert actual == expected["attention"], (name, "directed attention", actual, expected["attention"])
 
 
 if __name__ == "__main__":

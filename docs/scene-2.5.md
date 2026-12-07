@@ -1,13 +1,15 @@
 # Experimental Studio scenes
 
+The [2.5.2 composition contract](scene-2.5.2.md) records the current shared revision, migration and offline checks.
+
 Open **Cenas 2.5** from the Studio toolbar, or start the experimental
 executable with `--scenes`. The character, NPC, wardrobe, favorites and batch
 flows from expansion 2.0 remain in the main window. The experimental build
 stores settings, favorites, scene documents and its gallery under
-`%AppData%\CatgirlStudio-2.5`. It starts with simulated images. Use separate
-`--data` and `--out` paths for disposable runs. Existing Stable Studio
-folders are protected. The existing image transport can be selected
-explicitly with `--live`, which was outside this validation.
+`%AppData%\CatgirlStudio-2.5`. Use `--simulate` and separate `--data` and
+`--out` paths for disposable runs. Existing Stable Studio folders are
+protected. A normal launch uses the provider selected in the Studio panel
+when you submit a request.
 
 The Scene tab edits reachable global controls and their targets. The
 Character tab edits the selected active character, including an individual

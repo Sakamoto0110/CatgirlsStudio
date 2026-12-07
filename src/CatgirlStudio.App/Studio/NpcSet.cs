@@ -45,9 +45,10 @@ internal static partial class NpcSet
     static NpcTag Tag(Npc npc, string axis, string label) => new(npc.Id, npc.Name, AxisName(axis) + ": " + label);
 
     /// <summary>The neutral portrait every variant starts from, as a new image.</summary>
-    public static BatchJob PortraitJob(Workbench wb, Npc npc, string framing)
+    public static BatchJob PortraitJob(Workbench wb, Npc npc, string framing, bool opaque = false)
     {
         var sel = Character.Portrait(wb.Engine, npc.Look, framing);
+        if (opaque) sel = wb.SelectionRules.SetValue(sel, "background", "white");
         const string label = "Retrato neutro";
         return new BatchJob
         {
@@ -57,23 +58,13 @@ internal static partial class NpcSet
     }
 
     /// <summary>The values an axis offers. Outfits are the ready outfits her style allows.</summary>
-    public static IReadOnlyList<VariantOption> Options(Workbench wb, Selection setup, string axis) => axis switch
-    {
-        Variants.Expression => wb.Catalog.Vars["expression"].Options.Where(o => o.Id != "neutral").Select(o => new VariantOption(o.Id, o.Pt, o.Field("group"))).ToList(),
-        Variants.Outfit => wb.Outfit.Offered("full", setup)
-            .Select(p => new VariantOption(p.Id, p.Pt, p.Theme is not null ? "Do estilo" : p.Group ?? "Do dia a dia")).ToList(),
-        Variants.Pose => wb.Catalog.Prefabs.Select(p => new VariantOption(p.Id, p.Name, p.Category)).ToList(),
-        _ => []
-    };
+    public static IReadOnlyList<VariantOption> Options(Workbench wb, Selection setup, string axis) =>
+        StudioNpcBridge.For(wb.Catalog).Options(setup, axis, npc: true)
+            .Select(id => Variants.Label(wb, axis, id)).ToArray();
 
     /// <summary>The value the setup already has on an axis (an edit to it would change nothing).</summary>
-    public static string? CurrentId(Workbench wb, Selection setup, string axis) => axis switch
-    {
-        Variants.Expression => setup.Values.GetValueOrDefault("expression"),
-        Variants.Outfit => wb.Outfit.Mode(setup).Id == "ready" ? wb.Outfit.PieceIn("full", setup).Id : null,
-        Variants.Pose => setup.PrefabId,
-        _ => null
-    };
+    public static string? CurrentId(Workbench wb, Selection setup, string axis) =>
+        StudioNpcBridge.For(wb.Catalog).Current(setup, axis, npc: true);
 
     /// <summary>The fields the reference was made with; null when it was saved without them.</summary>
     public static Selection? ReferenceSetup(Workbench wb, StoredImage reference) => Variants.SourceSelection(wb, reference);
@@ -87,23 +78,22 @@ internal static partial class NpcSet
     public static VariantPlan Plan(Workbench wb, Npc npc, StoredImage reference, string axis, IEnumerable<string> picked)
     {
         if (ReferenceSetup(wb, reference) is not { } from) return new VariantPlan([], 0);
-        var wanted = picked.ToHashSet();
         var jobs = new List<BatchJob>();
         var skipped = 0;
-        foreach (var opt in Options(wb, from, axis).Where(o => wanted.Contains(o.Id)))
+        foreach (var step in StudioNpcBridge.For(wb.Catalog).Plan(from, axis, picked, npc: true))
         {
-            if (axis == Variants.Pose)
+            var opt = Variants.Label(wb, axis, step.Id);
+            var target = step.Selection;
+            if (step.Method == NpcImage.Reference)
             {
-                var scene = Character.WithPose(wb.Engine, from, opt.Id);
                 jobs.Add(new BatchJob
                 {
-                    Axis = axis, Kind = "Cena · com referência", Label = opt.Label, Selection = scene,
-                    Prompt = Lead(wb, scene) + "\n\n" + wb.Engine.Build(scene).Text,
+                    Axis = axis, Kind = "Cena · com referência", Label = opt.Label, Selection = target,
+                    Prompt = Lead(wb, target) + "\n\n" + wb.Engine.Build(target).Text,
                     Source = reference, UsesReference = true, Npc = Tag(npc, axis, opt.Label), OptionId = opt.Id
                 });
                 continue;
             }
-            var target = Character.With(from, axis, opt.Id);
             var request = wb.Engine.EditRequest(from, target);
             if (request.Text.Length == 0) { skipped++; continue; }
             jobs.Add(new BatchJob

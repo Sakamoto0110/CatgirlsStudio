@@ -48,12 +48,14 @@ internal sealed class BatchJob
     public string? Quality { get; set; }
     public DateTime Started { get; set; }
     public string? Error { get; set; }
+    public string? UpscaleWarning { get; set; }
+    internal GenerationOptions? Options { get; set; }
     public StoredImage? Image { get; set; }
     public double? Cost { get; set; }
 
     /// <summary>An image goes with the request (an edit, or a scene with a reference): it costs input too.</summary>
     public bool IsEdit => Source is not null;
-    public string Size => Source is not null && !UsesReference ? Source.Size : Pricing.Sizes[Generation.FormatOf(Selection)];
+    public string Size => Source is not null && !UsesReference ? Source.InputSize : Pricing.Sizes[Generation.FormatOf(Selection)];
     public double Estimate(string quality) => Pricing.Estimate(quality, Size, 1);
     public int Seconds => (int)(DateTime.Now - Started).TotalSeconds;
 }
@@ -134,12 +136,22 @@ internal sealed class BatchQueue(Generation gen)
 
     void Send(IEnumerable<BatchJob> list, string model, string quality)
     {
+        var active = jobs.FirstOrDefault(job => job.State is JobState.Queued or JobState.Running)?.Options;
+        var options = active is null ? gen.CaptureOptions() : active with { Upscale = gen.AutomaticUpscale };
         foreach (var j in list.ToList())
         {
+            if (j.State == JobState.Failed && j.Model is { } previous &&
+                LocalGeneration.IsLocal(previous) != LocalGeneration.IsLocal(model))
+            {
+                j.Error = "Para repetir, selecione o mesmo provedor da tentativa anterior.";
+                continue;
+            }
             j.State = JobState.Queued;
             j.Model = model;
             j.Quality = quality;
             j.Error = null;
+            j.UpscaleWarning = null;
+            j.Options = options;
         }
         Pump();
         Changed?.Invoke();
@@ -164,9 +176,10 @@ internal sealed class BatchQueue(Generation gen)
                     ? await Generation.FromReference(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)
                     : await Generation.EditOf(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)
                 : Generation.New(job.Selection, job.Prompt, job.Model!, job.Quality!, 1, job.HandEdited, tag, job.Npc);
-            var outcome = await gen.Run(request);
+            var outcome = await gen.Run(request, job.Options!);
             job.Image = outcome.Images[0];
             job.Cost = outcome.Cost;
+            job.UpscaleWarning = outcome.UpscaleWarning;
             job.State = JobState.Done;
         }
         catch (StudioException e) { Fail(job, e.Message); }

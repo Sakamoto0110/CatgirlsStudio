@@ -1,0 +1,38 @@
+# Catgirl Studio tasks
+
+## Provider startup and responsive workbench
+
+Parent [roadmap item](ROADMAP.md#provider-startup-and-responsive-workbench).
+
+- [x] Move the prompt collapse control into its header and restore the editor
+  from a slim clickable rail. Verify width, selection and saved state.
+
+- [x] Use the selected provider in normal startup. Add `--simulate` and keep
+  the `--fake` alias. Show configuration for missing OpenAI credentials and
+  estimates for OpenAI requests. Keep local jobs at zero cost in metadata.
+- [x] Define the prompt adapter contract, garment-scoped attributes, and
+  provider and model selection. Route the existing prose and local
+  conditioning through the contract.
+- [x] Limit each divider to its adjacent cards. Fit saved widths to the
+  current viewport and retain double-click restoration.
+- [x] Adjust workbench density to available space and DPI. Preserve prompt
+  text, quick edits, and selection when the prompt card is closed and reopened.
+  Add a corner grip for resizing the prompt text box vertically.
+- [x] Verify the Windows x64 Release publication, provider isolation, prompt
+  parity, divider bounds, and layout at the five target resolutions. Render
+  the 1920×1080 and 1280×720 layouts at 150% and 125% DPI, respectively.
+
+## Automatic upscaling and gallery workflow
+
+Parent [roadmap item](ROADMAP.md#automatic-upscaling-and-gallery-workflow).
+
+- [x] Persist scale, TTA and automatic upscaling independently. Apply the
+  captured settings to all images from a submitted request or batch.
+- [x] Keep the workbench usable during toolbar rolls and discard stale
+  results. Keep the NPCs and Cenas 2.5 toolbar shortcuts visible and disabled.
+- [x] Add a persistent output folder preference, default restoration and
+  fallback feedback. Preserve explicit test paths and in-flight destinations.
+- [x] Store new PNGs, manifests and thumbnails in the documented layout.
+  Keep legacy sidecars readable and originals linked to their upscales.
+- [x] Verify settings, failure recovery, workbench interaction and gallery
+  compatibility offline. Publish an isolated Windows x64 Release build.

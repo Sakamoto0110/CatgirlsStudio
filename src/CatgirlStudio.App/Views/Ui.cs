@@ -47,7 +47,7 @@ internal static class Ui
     /// <summary>Changes a button's text, keeping its icon.</summary>
     public static void SetText(Button b, string text)
     {
-        if (b.Content is StackPanel { Children: [_, TextBlock t] }) t.Text = text;
+        if (b.Content is Panel { Children: [_, TextBlock t] }) t.Text = text;
         else b.Content = text;
     }
 
@@ -60,19 +60,19 @@ internal static class Ui
 
     /// <summary>A button with an icon glyph next to the text; <paramref name="style"/> overrides
     /// Primary/Ghost ("Soft", "Mini").</summary>
-    public static Button IconTextButton(string glyph, string text, bool primary = false, RoutedEventHandler? click = null, string? style = null)
+    public static Button IconTextButton(string glyph, string text, bool primary = false, RoutedEventHandler? click = null, string? style = null, bool wrap = false)
     {
         var b = Button("", primary, click);
         if (style is not null) b.Style = Style(style);
-        b.Content = new StackPanel
+        var icon = new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 13, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock
         {
-            Orientation = Orientation.Horizontal,
-            Children =
-            {
-                new TextBlock { Text = glyph, FontFamily = IconFont, FontSize = 13, Margin = new Thickness(0, 1, 8, 0), VerticalAlignment = VerticalAlignment.Center },
-                new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center }
-            }
+            Text = text, VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap
         };
+        DockPanel.SetDock(icon, Dock.Left);
+        b.Content = wrap ? new DockPanel { Children = { icon, label } }
+            : new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, label } };
         return b;
     }
 
@@ -103,6 +103,7 @@ internal static class Ui
     public static ComboBox Combo(IEnumerable<object> items, Func<object, string> label, Func<object, string?>? group = null)
     {
         var c = new ComboBox();
+        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content"));
         ComboSearch.Fill(c, items.Select(i => (new ComboBoxItem { Content = label(i), Tag = i }, group?.Invoke(i))));
         return c;
     }
@@ -118,6 +119,7 @@ internal static class Ui
     public static ComboBox ColorCombo(IEnumerable<OptionDef> colors, bool picker = false)
     {
         var c = new ComboBox();
+        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content.Pt"));
         var template = Res<DataTemplate>("ColorItemTemplate");
         var list = colors.ToList();
         var group = GroupsOf(list);
@@ -221,6 +223,7 @@ internal static class Ui
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var l = Text(label, "Label");
         l.Margin = new Thickness(0, 8, 10, 0);
+        l.ToolTip = label;
         l.VerticalAlignment = VerticalAlignment.Top;
         Grid.SetColumn(l, 0);
         g.Children.Add(l);
@@ -230,6 +233,7 @@ internal static class Ui
         foreach (var t in trailing) buttons.Children.Add(t);
         Grid.SetColumn(buttons, 2);
         g.Children.Add(buttons);
+        g.SizeChanged += (_, e) => g.ColumnDefinitions[0].Width = new GridLength(Math.Clamp(e.NewSize.Width * .32, 80, 150));
         return g;
     }
 }

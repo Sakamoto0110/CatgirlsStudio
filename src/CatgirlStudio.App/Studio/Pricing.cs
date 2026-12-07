@@ -41,7 +41,8 @@ internal static class Pricing
 
     public static int EstimateTokens(string quality, string size) => OutTokens.GetValueOrDefault(quality + " " + size, 1400);
 
-    public static double Estimate(string quality, string size, int n) => EstimateTokens(quality, size) * OutputPerToken * n;
+    public static double Estimate(string quality, string size, int n) =>
+        quality == "local" ? 0 : EstimateTokens(quality, size) * OutputPerToken * n;
 
     /// <summary>Cost from the usage the API returns.</summary>
     public static double? CostOf(System.Text.Json.Nodes.JsonNode? usage)

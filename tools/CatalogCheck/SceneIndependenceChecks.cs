@@ -83,12 +83,12 @@ internal static class SceneIndependenceChecks
             result => result.Text.Contains("Gaze: looking just beside the camera", StringComparison.Ordinal), gaze);
         Change("independent hair", ["Participant 1/Appearance"], draft => Set(draft.Characters[a].Attributes, "hairColor", "platinum"),
             result => result.Text.Contains("platinum", StringComparison.Ordinal), "Participant 1/Appearance");
-        Change("declared reading action", ["Action"], draft => draft.Characters[a].Action = new() { ActionId = "read" },
-            result => result.Text.Contains("Action: Reads a book.", StringComparison.Ordinal), "Action");
-        Change("directed interaction", ["Interaction (Participant 1 → Participant 2)"], draft => draft.Interactions.Add(new()
+        Change("declared reading action", ["Participant 1/Action", pose, gaze], draft => draft.Characters[a].Action = new() { ActionId = "read" },
+            result => result.Text.Contains("Action: Reads a book.", StringComparison.Ordinal), "Participant 1/Action");
+        Change("directed interaction", ["Interactions in the same moment"], draft => draft.Interactions.Add(new()
             { Id = "audit-talk", SourceId = a, TargetId = b, TypeId = "talk-to" }),
             result => result.Text.Contains("Participant 1 speaks to Participant 2", StringComparison.Ordinal),
-            "Interaction (Participant 1 → Participant 2)");
+            "Interactions in the same moment");
 
         var supports = baseline.Clone();
         supports.Characters[a].Pose = new("exp2-pf-sport-pier");
@@ -110,26 +110,26 @@ internal static class SceneIndependenceChecks
             draft => Set(draft.Scene.Attributes, "camera", "exp2-seated-editorial"), result =>
                 result.Text.Contains("three-quarter composition of Participant 1", StringComparison.Ordinal), "Camera", seated);
         var mascot = baseline.Clone();
-        Set(mascot.Scene.Attributes, "format", "mascot");
+        Set(mascot.Scene.Attributes, "composition", "mascot");
         Change("mascot head-to-toe constraint rejects conflicting crop", ["Camera"],
             draft => Set(draft.Scene.Attributes, "camera", "portrait"), result =>
                 Scoped(result, "camera", "must be visible head to toe") && !result.Text.Contains("Camera: ", StringComparison.Ordinal), "Camera", mascot);
         var independentTargets = mascot.Clone();
         independentTargets.Scene.Targets["camera"] = new("character", b);
-        independentTargets.Scene.Targets["format"] = new("character", a);
-        Change("nonoverlapping mascot and portrait targets", ["Camera"],
+        independentTargets.Scene.Targets["composition"] = new("character", a);
+        Change("nonoverlapping mascot and portrait targets", ["Camera", "Participant 2/Appearance"],
             draft => Set(draft.Scene.Attributes, "camera", "portrait"), result =>
                 result.Text.Contains("head-and-shoulders close-up of Participant 2", StringComparison.Ordinal), "Camera", independentTargets);
         var mascotPose = baseline.Clone();
         mascotPose.Characters[a].Pose = new("mascote");
         Set(mascotPose.Characters[a].Attributes, "mascotPose", "hang");
-        Change("mascot edge is a declared format constraint", ["Format"],
-            draft => Set(draft.Scene.Attributes, "format", "mascot"), result =>
+        Change("mascot edge is a declared composition constraint", ["Composition"],
+            draft => Set(draft.Scene.Attributes, "composition", "mascot"), result =>
                 result.Text.Contains("Place Participant 1 at the top edge of the frame", StringComparison.Ordinal) &&
-                !PoseLine(result).Contains("edge of the frame", StringComparison.Ordinal), "Format", mascotPose);
-        Change("mascot pose cannot constrain frame outside mascot format", [pose],
+                !PoseLine(result).Contains("edge of the frame", StringComparison.Ordinal), "Composition", mascotPose);
+        Change("mascot pose cannot constrain frame outside mascot composition", [pose],
             draft => Set(draft.Characters[a].Attributes, "mascotPose", "hang"), result =>
-                Scoped(result, a + "/pose", "top frame-edge placement requires the mascot format") &&
+                Scoped(result, a + "/pose", "top frame-edge placement requires the mascot composition") &&
                 !result.Text.Contains("edge of the frame", StringComparison.Ordinal), pose, start: WithMascotPose());
         SceneDraft WithMascotPose()
         {

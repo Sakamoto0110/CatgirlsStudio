@@ -62,7 +62,7 @@ internal sealed class OutfitEditor : StackPanel, ISyncView
         modes.Clear();
 
         // mode, as a segmented control, plus dice and lock for the whole outfit
-        var bar = new StackPanel { Orientation = Orientation.Horizontal };
+        var bar = new WrapPanel();
         foreach (var m in Outfit.Modes)
         {
             var r = new RadioButton { Content = m.Pt, Tag = m.Id, GroupName = group, Style = Ui.Style("Segment") };
@@ -137,6 +137,7 @@ internal sealed class OutfitEditor : StackPanel, ISyncView
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var l = Ui.Text(label, "Label");
         l.Margin = new Thickness(0, 8, 8, 0);
+        l.ToolTip = label;
         l.VerticalAlignment = VerticalAlignment.Top;
         if (header)
         {
@@ -146,6 +147,7 @@ internal sealed class OutfitEditor : StackPanel, ISyncView
         g.Children.Add(l);
         Grid.SetColumn(control, 1);
         g.Children.Add(control);
+        g.SizeChanged += (_, e) => g.ColumnDefinitions[0].Width = new GridLength(Math.Clamp(e.NewSize.Width * .36, 75, 124));
         return g;
     }
 }

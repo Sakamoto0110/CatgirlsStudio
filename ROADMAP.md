@@ -5,6 +5,47 @@ are open. **Consistent NPCs** remain a key product goal.
 
 ## Planned responsibilities
 
+### Studio checkpoint
+
+- [x] Add an opt-in switch for general v4 graph weights on the workbench.
+  Keep locks, the original unweighted rolls and explicit scene requests.
+- [x] Offer local GPU generation through a hidden ComfyUI server alongside
+  the existing cloud provider. Keep the two transports isolated in queues,
+  retries and saved metadata. Verify native GPU execution and fake mode.
+- [x] Qualify the combined desktop checkpoint in isolated state and output
+  folders. Keep contextual research panels outside the shipped table.
+  See [workbench weights](docs/weighted-scenes.md) and
+  [local generation](docs/local-generation.md).
+
+### Provider startup and responsive workbench
+
+Implemented and validated offline in the expansion 2.5 worktree.
+
+- Use the selected real provider after the user submits a request. Keep both
+  transports available in simulation and show OpenAI estimates before submission.
+- Establish a provider and model selection point for prompt adapters. Preserve
+  the generated, manual, and existing local conditioning text.
+- Keep image generation inside the viewport during divider drags, resizing, and
+  restart with saved widths. Collapse the prompt from its header into a
+  clickable side rail. Preserve editor state, restore the previous width
+  and let the user resize the text area from its corner.
+- Verify the workbench across the target display sizes and publish an isolated
+  Windows x64 build. See the [checkpoint tasks](TODO.md).
+
+### Automatic upscaling and gallery workflow
+
+Implemented and validated offline in the expansion 2.5 worktree.
+
+- Add automatic Real-ESRGAN upscaling to individual requests and batches.
+  Keep the originals and manual controls available.
+- Keep the workbench interactive during field and pose rolls. Pause the NPC
+  and scene toolbar shortcuts during this checkpoint.
+- Let Studio remember an output folder and use the default when it is
+  unavailable. Preserve the destination of a submitted batch.
+- Organize each new image and upscale alongside its manifest and thumbnail
+  directories while retaining access to existing sidecars and asset links.
+  See the [checkpoint tasks](TODO.md#automatic-upscaling-and-gallery-workflow).
+
 This is the intended division of responsibilities for CatGirlStudio.
 
 ```text

@@ -26,6 +26,8 @@ internal static class BodyMorphologyChecks
             !engine.DefaultSelection().Values.ContainsKey(field.Key) && !engine.Catalog.IdentityVars.Contains(field)));
 
         var draft = composer.New();
+        // All body fields must be observable in this independence matrix.
+        draft.Scene.Attributes["camera"] = JsonSerializer.SerializeToElement("full");
         for (var count = 1; count <= 3; count++)
         {
             if (count > 1) composer.Selections.AddCharacter(draft);
@@ -59,10 +61,11 @@ internal static class BodyMorphologyChecks
             }
         }
         var fullySpecified = composer.Build(draft);
-        draft.SetActive([]);
+        composer.Activate(draft, []);
         Check("zero active characters emit no anatomy", !composer.Build(draft).Text.Contains(Prefix, StringComparison.Ordinal));
 
         var target = composer.New();
+        target.Scene.Attributes["camera"] = JsonSerializer.SerializeToElement("full");
         var a = target.ActiveCharacterIds.Single();
         _ = composer.Selections.AddCharacter(target);
         var b = target.ActiveCharacterIds[1];
@@ -124,6 +127,7 @@ internal static class BodyMorphologyChecks
             Morphology(Actor(fullySpecified, 1)) != Morphology(Actor(fullySpecified, 2)));
 
         var legacy = engine.DefaultSelection();
+        legacy.Values["camera"] = "full";
         legacy.Values["height"] = "tall";
         using var json = JsonDocument.Parse(legacy.ToJson().ToJsonString());
         var migrated = composer.Selections.FromLegacy(json.RootElement, composer.CatalogRef);

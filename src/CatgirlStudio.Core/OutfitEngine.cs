@@ -45,8 +45,9 @@ public sealed class PieceProp
     public string? Fixed { get; init; }
 
     public string Key => Def.Key;
-    public IReadOnlyList<OptionDef> Options => Allow is null ? Def.Options : Def.Options.Where(o => Allow.Contains(o.Id)).ToList();
-    public bool Editable => Fixed is null && Options.Count > 1;
+    public IReadOnlyList<OptionDef> Options { get; internal init; } = [];
+    public bool Editable { get; internal init; }
+    internal bool AcceptsHex { get; init; }
 }
 
 public sealed class Piece
@@ -94,7 +95,6 @@ public sealed partial class OutfitEngine : IPromptProvider
     public const string Var = "outfit";
     /// <summary>{{outfitModesty}}: instructions for active garments or the legacy outfit rule.</summary>
     public const string ModestyVar = "outfitModesty";
-    const string ThemePiece = "@theme";
 
     const string PropName = "[A-Za-z][A-Za-z0-9_]*";
     [GeneratedRegex(@"(?<!\{)\{(" + PropName + @")\}(?!\})")] private static partial Regex PropRx();
@@ -104,26 +104,26 @@ public sealed partial class OutfitEngine : IPromptProvider
     [GeneratedRegex("\u0001(?<gap>[\\s" + PromptEngine.EmptyMarker + "]*)(?<next>\\S)")] private static partial Regex MarkedArticleRx();
     const string ArticleMark = "\u0001";
 
-    readonly Catalog catalog;
+    readonly StudioOutfitBridge bridge;
     public IReadOnlyList<OutfitMode> Modes { get; }
     public OrderedDictionary<string, OutfitSlot> Slots { get; }
     public IReadOnlyDictionary<string, PropDef> Props { get; }
     /// <summary>The legacy rules and the named, piece-specific garment instructions.</summary>
     public IReadOnlyDictionary<string, string> Modesty { get; }
-    readonly Dictionary<string, string> defaults = [];
+    public string GraphModel => bridge.Model;
 
-    public OutfitEngine(Catalog catalog, string outfitsJson)
+    public OutfitEngine(Catalog catalog, string outfitsJson, IStudioGraphTransport transport)
     {
-        this.catalog = catalog;
         using var doc = JsonDocument.Parse(outfitsJson);
         var root = doc.RootElement;
 
         var props = new Dictionary<string, PropDef>();
+        var lists = new Dictionary<string, string[]>();
         foreach (var p in root.GetProperty("props").EnumerateObject())
         {
             var d = p.Value;
             var list = d.TryGetProperty("list", out var l) ? l.GetString() : null;
-            props[p.Name] = new PropDef
+            var property = new PropDef
             {
                 Key = p.Name,
                 Label = d.GetProperty("label").GetString()!,
@@ -134,6 +134,8 @@ public sealed partial class OutfitEngine : IPromptProvider
                     : d.GetProperty("options").EnumerateArray().Select(Catalog.ReadOption).ToList(),
                 IsColor = list == "colors"
             };
+            props[p.Name] = property;
+            if (list is not null && !lists.ContainsKey(list)) lists.Add(list, property.Options.Select(o => o.Id).ToArray());
         }
         Props = props;
 
@@ -143,15 +145,15 @@ public sealed partial class OutfitEngine : IPromptProvider
             m.GetProperty("slots").EnumerateArray().Select(x => x.GetString()!).ToList(),
             m.GetProperty("main").GetString()!)).ToList();
 
-        foreach (var d in root.GetProperty("defaults").EnumerateObject()) defaults[d.Name] = d.Value.GetString()!;
         Modesty = root.GetProperty("modesty").EnumerateObject().ToDictionary(m => m.Name, m => m.Value.GetString()!);
         foreach (var k in new[] { "default", "relaxed" })
             if (!Modesty.ContainsKey(k)) throw new InvalidDataException($"outfits.json: modesty.{k} is missing");
 
+        bridge = new StudioOutfitBridge(transport, outfitsJson, lists);
         Slots = [];
         foreach (var s in root.GetProperty("slots").EnumerateObject())
         {
-            var slotProps = s.Value.TryGetProperty("props", out var sp) ? sp : default;
+            var properties = bridge.Pieces.GetProperty(s.Name);
             var pieces = s.Value.GetProperty("pieces").EnumerateArray().Select(p => new Piece
             {
                 Slot = s.Name,
@@ -164,7 +166,7 @@ public sealed partial class OutfitEngine : IPromptProvider
                 Covers = p.TryGetProperty("covers", out var c) ? c.EnumerateArray().Select(x => x.GetString()!).ToHashSet() : new HashSet<string>(),
                 Relaxed = p.TryGetProperty("relaxed", out var r) && r.ValueKind == JsonValueKind.True,
                 ModestyProfile = ReadModestyProfile(s.Name, p),
-                Props = MergeProps(slotProps, p.TryGetProperty("props", out var pp) ? pp : default, s.Name, p.GetProperty("id").GetString()!)
+                Props = properties.GetProperty(p.GetProperty("id").GetString()!).EnumerateArray().Select(ReadProperty).ToList()
             }).ToList();
             Slots[s.Name] = new OutfitSlot
             {
@@ -185,106 +187,106 @@ public sealed partial class OutfitEngine : IPromptProvider
             $"outfits.json: {slot}/{piece.GetProperty("id").GetString()} names an unsupported modestyProfile: {value.GetRawText()}");
     }
 
-    // a slot's props apply to every piece; a piece adds or overrides them, and null removes one
-    List<PieceProp> MergeProps(JsonElement slotProps, JsonElement pieceProps, string slot, string piece)
+    PieceProp ReadProperty(JsonElement property)
     {
-        var merged = new OrderedDictionary<string, JsonElement?>();
-        foreach (var src in new[] { slotProps, pieceProps })
+        var definition = Props[property.GetProperty("id").GetString()!];
+        return new PieceProp
         {
-            if (src.ValueKind != JsonValueKind.Object) continue;
-            foreach (var p in src.EnumerateObject())
-            {
-                if (p.Value.ValueKind == JsonValueKind.Null) merged.Remove(p.Name);
-                else merged[p.Name] = p.Value;
-            }
-        }
-        return merged.Select(p =>
-        {
-            if (!Props.TryGetValue(p.Key, out var def)) throw new InvalidDataException($"outfits.json: {slot}.{piece} uses unknown prop {p.Key}");
-            var o = p.Value!.Value;
-            return new PieceProp
-            {
-                Def = def,
-                Default = o.TryGetProperty("default", out var d) ? d.GetString() : null,
-                Allow = o.TryGetProperty("allow", out var a) ? a.EnumerateArray().Select(x => x.GetString()!).ToList() : null,
-                Fixed = o.TryGetProperty("fixed", out var f) ? f.GetString() : null
-            };
-        }).ToList();
+            Def = definition,
+            Default = property.GetProperty("default").GetString(),
+            Allow = property.GetProperty("allow").Deserialize<string[]>(),
+            Fixed = property.GetProperty("fixed").GetString(),
+            Options = property.GetProperty("options").EnumerateArray().Select(id =>
+                definition.Options.First(option => option.Id == id.GetString())).ToList(),
+            Editable = property.GetProperty("editable").GetBoolean(),
+            AcceptsHex = property.GetProperty("acceptsHex").GetBoolean()
+        };
     }
 
     /* ----------------------------------------------------------- reading */
 
-    public OutfitMode Mode(Selection s) =>
-        Modes.FirstOrDefault(m => m.Id == s.Values.GetValueOrDefault("outfit.mode")) ?? Modes.First(m => m.Id == defaults["mode"]);
+    public OutfitMode Mode(Selection s)
+    {
+        var id = bridge.Inspect(s).GetProperty("mode").GetString();
+        return Modes.First(m => m.Id == id);
+    }
 
-    public bool Offered(Piece p, Selection s) => p.Theme is null || s.Values.GetValueOrDefault("theme") == p.Theme;
+    public bool Offered(Piece p, Selection s) =>
+        Slots.TryGetValue(p.Slot, out var slot) && ReferenceEquals(slot.Find(p.Id), p)
+            ? Offered(p.Slot, s).Any(piece => piece.Id == p.Id)
+            : bridge.Offered(p.Theme, s);
 
     /// <summary>The pieces a slot offers right now (style pieces only with their Estilo).</summary>
-    public IEnumerable<Piece> Offered(string slot, Selection s) => Slots[slot].Pieces.Where(p => Offered(p, s));
-
-    public Piece PieceIn(string slot, Selection s)
+    public IEnumerable<Piece> Offered(string slot, Selection s)
     {
-        var def = Slots[slot];
-        var id = s.Values.GetValueOrDefault("outfit." + slot);
-        // A missing bra gets a visible basic fallback whenever the pieces mode has no top.
-        if (slot == "underTop" && Mode(s).Id == "pieces" && PieceIn("top", s).Id == "none" &&
-            (id is null or "none" || def.Find(id) is null))
-            id = "softbra";
-        if (id == ThemePiece) id = def.Pieces.FirstOrDefault(p => p.Theme is not null && p.Theme == s.Values.GetValueOrDefault("theme"))?.Id;
-        var piece = def.Find(id);
-        if (piece is not null && Offered(piece, s)) return piece;
-        return def.Find(defaults.GetValueOrDefault(slot)) is { } d && Offered(d, s) ? d : Offered(slot, s).First();
+        var definition = Slots[slot];
+        return Enumerate();
+
+        IEnumerable<Piece> Enumerate()
+        {
+            foreach (var id in Slot(bridge.Inspect(s), slot).GetProperty("offered").EnumerateArray())
+                yield return definition.Find(id.GetString())!;
+        }
     }
+
+    public Piece PieceIn(string slot, Selection s) => PieceIn(bridge.Inspect(s), slot);
+
+    static JsonElement Slot(JsonElement view, string slot) => view.GetProperty("slots").GetProperty(slot);
+
+    Piece PieceIn(JsonElement view, string slot) =>
+        Slots[slot].Find(Slot(view, slot).GetProperty("piece").GetString())
+        ?? throw new InvalidOperationException($"No offered outfit piece for slot {slot}.");
 
     /// <summary>The slots in use: the mode's slots, minus Meias when the legs do not show and
     /// minus anything a piece in use already covers.</summary>
-    public IReadOnlyList<SlotState> State(Selection s)
+    public IReadOnlyList<SlotState> State(Selection s) => State(bridge.Inspect(s));
+
+    IReadOnlyList<SlotState> State(JsonElement view)
     {
-        var mode = Mode(s);
-        var pieces = mode.Slots.ToDictionary(x => x, x => PieceIn(x, s));
-        // Even a covered piece can cover another slot. Filter only after collecting covers.
-        var covered = pieces.Values.SelectMany(p => p.Covers).ToHashSet();
-        var mainPiece = covered.Contains(mode.Main)
-            ? pieces.Values.FirstOrDefault(p => p.Covers.Contains(mode.Main)) ?? pieces[mode.Main]
-            : pieces[mode.Main];
         var list = new List<SlotState>();
-        foreach (var slot in mode.Slots)
+        foreach (var id in view.GetProperty("active").EnumerateArray())
         {
-            if (covered.Contains(slot)) continue;
-            if (slot == "legs" && !mainPiece.Legs) continue;
-            list.Add(new SlotState(Slots[slot], pieces[slot], pieces[slot].Props));
+            var slot = id.GetString()!;
+            var piece = PieceIn(view, slot);
+            list.Add(new SlotState(Slots[slot], piece, piece.Props));
         }
         return list;
     }
 
     /// <summary>A color property the piece does not narrow down also takes a picked "#RRGGBB".</summary>
-    public static bool AcceptsHex(PieceProp p) => p.Def.IsColor && p.Allow is null && p.Fixed is null;
+    public static bool AcceptsHex(PieceProp p) => p.AcceptsHex;
 
     /// <summary>The value of a property: fixed, or the chosen one if the piece allows it (a picked
     /// color too), or its default.</summary>
     public string PropValue(string slot, PieceProp p, Selection s)
     {
-        if (p.Fixed is not null) return p.Fixed;
-        var options = p.Options;
-        var chosen = s.Values.GetValueOrDefault($"outfit.{slot}.{p.Key}");
-        if (chosen is not null && options.Any(o => o.Id == chosen)) return chosen;
-        if (AcceptsHex(p) && ColorWords.IsHex(chosen)) return chosen!;
-        var def = p.Default ?? p.Def.Default;
-        if (def is not null && def.StartsWith('@')) def = s.Values.GetValueOrDefault(def[1..]);
-        if (AcceptsHex(p) && ColorWords.IsHex(def)) return def!; // following a picked accent color
-        return options.Any(o => o.Id == def) ? def! : options[0].Id;
+        if (!Slots.ContainsKey(slot)) return PropertyValue(bridge.Properties(slot, [p], s), p.Key);
+        var row = Slot(bridge.Inspect(s), slot);
+        var piece = Slots[slot].Find(row.GetProperty("piece").GetString());
+        var values = piece is not null && piece.Props.Contains(p)
+            ? row.GetProperty("properties") : bridge.Properties(slot, [p], s);
+        return PropertyValue(values, p.Key);
     }
 
-    public string PieceText(string slot, Piece piece, Selection s)
+    static string PropertyValue(JsonElement values, string key) =>
+        values.GetProperty(key).GetString() ?? throw new ArgumentOutOfRangeException(nameof(key));
+
+    public string PieceText(string slot, Piece piece, Selection s) => PieceText(slot, piece, s, bridge.Inspect(s));
+
+    string PieceText(string slot, Piece piece, Selection s, JsonElement view, string? visibleTemplate = null)
     {
-        var template = slot == "underTop" && Mode(s).Id == "pieces" && PieceIn("top", s).Id == "none"
-            ? piece.En.Replace(" under her top", "") : piece.En;
+        var values = Slots.TryGetValue(slot, out var definition) &&
+            ReferenceEquals(definition.Find(Slot(view, slot).GetProperty("piece").GetString()), piece)
+            ? Slot(view, slot).GetProperty("properties") : bridge.Properties(slot, piece.Props, s);
+        var template = visibleTemplate ?? piece.En;
+        if (slot == "underTop" && view.GetProperty("bareTop").GetBoolean())
+            template = template.Replace(" under her top", "");
         template = ArticleRx().Replace(template, ArticleMark + " ");
         var text = PropRx().Replace(template, m =>
         {
             var p = piece.Props.FirstOrDefault(x => x.Key == m.Groups[1].Value);
             if (p is null) return m.Value; // stays visible so the check notices it
-            var id = PropValue(slot, p, s);
+            var id = PropertyValue(values, p.Key);
             if (ColorWords.IsHex(id)) return ColorWords.Phrase(id);
             var en = p.Def.Options.First(o => o.Id == id).En;
             return en.Length > 0 ? en : PromptEngine.EmptyMarker; // "with {neckwear}" + nothing -> the "with" goes too
@@ -301,17 +303,17 @@ public sealed partial class OutfitEngine : IPromptProvider
     public bool IsField(string name) => name == Var;
 
     /// <summary>True while an at-home piece is worn (in a slot that is in use).</summary>
-    public bool IsRelaxed(Selection s) => State(s).Any(x => x.Piece.Relaxed);
+    public bool IsRelaxed(Selection s) => bridge.Inspect(s).GetProperty("relaxed").GetBoolean();
 
     // A quick edit includes a garment's own instructions with the changed piece.
     public IReadOnlyList<PromptPart> Parts(string name, Selection s)
     {
         if (name == ModestyVar) return [];
-        var mode = Mode(s);
-        return State(s).Select(row => new PromptPart("outfit." + row.Slot.Id, row.Slot.Name, row.Slot.Pt,
-            PieceText(row.Slot.Id, row.Piece, s))
+        var view = bridge.Inspect(s);
+        return State(view).Select(row => new PromptPart("outfit." + row.Slot.Id, row.Slot.Name, row.Slot.Pt,
+            PieceText(row.Slot.Id, row.Piece, s, view))
         {
-            EditInstruction = ModestyInstruction(mode, row)
+            EditInstruction = ModestyInstruction(view.GetProperty("profiles"), row.Slot)
         }).ToList();
     }
 
@@ -324,89 +326,26 @@ public sealed partial class OutfitEngine : IPromptProvider
 
     string ModestyText(Selection s)
     {
-        var mode = Mode(s);
-        var active = State(s);
-        var instructions = active.Select(row => ModestyInstruction(mode, row)).OfType<string>().ToList();
+        var view = bridge.Inspect(s);
+        var profiles = view.GetProperty("profiles");
+        var instructions = view.GetProperty("active").EnumerateArray().Select(id =>
+            ModestyInstruction(profiles, Slots[id.GetString()!])).OfType<string>().ToList();
         if (instructions.Count > 0) return string.Join(" ", instructions);
-        return Modesty[active.Any(row => row.Piece.Relaxed) ? "relaxed" : "default"];
+        return Modesty[view.GetProperty("legacyModesty").GetString()!];
     }
 
-    string? ModestyInstruction(OutfitMode mode, SlotState row)
-    {
-        var slot = row.Slot.Id;
-        var eligible = mode.Id == "pieces"
-            ? slot is "top" or "outer" or "bottom" or "underTop" or "underBottom"
-            : slot == mode.Main;
-        return eligible && row.Piece.ModestyProfile is { } profile
-            ? $"Apply these instructions only to the selected {row.Slot.Name}. {Modesty[profile]}"
+    string? ModestyInstruction(JsonElement profiles, OutfitSlot slot) =>
+        profiles.TryGetProperty(slot.Id, out var profile)
+            ? $"Apply these instructions only to the selected {slot.Name}. {Modesty[profile.GetString()!]}"
             : null;
-    }
 
-    public void AddDefaults(Selection s)
-    {
-        foreach (var (k, v) in defaults) s.Values.TryAdd("outfit." + k, v);
-    }
+    public void AddDefaults(Selection s) => bridge.AddDefaults(s);
 
-    // values saved before the outfit engine (favorites, image .json files, prefab defaults)
-    static readonly Dictionary<string, string[]> Legacy = new()
-    {
-        ["top"] = ["outfit.top"], ["dress"] = ["outfit.dress"], ["bottom"] = ["outfit.bottom"],
-        ["outerwear"] = ["outfit.outer"], ["legwear"] = ["outfit.legs"], ["shoes"] = ["outfit.feet"],
-        ["topColor"] = ["outfit.top.color", "outfit.dress.color"], ["topPattern"] = ["outfit.top.pattern", "outfit.dress.pattern"],
-        ["bottomColor"] = ["outfit.bottom.color"], ["bottomPattern"] = ["outfit.bottom.pattern"],
-        ["outerColor"] = ["outfit.outer.color"], ["shoesColor"] = ["outfit.feet.color"],
-        ["sleeves"] = ["outfit.top.sleeves", "outfit.dress.sleeves"], ["hood"] = ["outfit.top.hood", "outfit.dress.hood"],
-        ["neckwear"] = ["outfit.top.neckwear"], ["skirtLength"] = ["outfit.bottom.skirtLength"], ["mainColor"] = ["outfit.full.main"]
-    };
-
-    public bool Normalize(string key, object? raw, Selection into)
-    {
-        if (raw is not string value) return false;
-        if (key == Var)
-        {
-            switch (value)
-            {
-                case "build": into.Values["outfit.mode"] = "pieces"; return true;
-                case "builddress": into.Values["outfit.mode"] = "dress"; return true;
-                case "styled": into.Values["outfit.mode"] = "ready"; into.Values["outfit.full"] = ThemePiece; return true;
-            }
-            if (Slots["full"].Find(value) is null) return false;
-            into.Values["outfit.mode"] = "ready";
-            into.Values["outfit.full"] = value;
-            return true;
-        }
-        if (Legacy.TryGetValue(key, out var targets))
-        {
-            foreach (var t in targets) into.Values[t] = value;
-            return true;
-        }
-        if (!key.StartsWith("outfit.")) return false;
-        var parts = key.Split('.');
-        if (parts.Length == 2 && parts[1] == "mode" && Modes.Any(m => m.Id == value)) { into.Values[key] = value; return true; }
-        if (parts.Length == 2 && Slots.TryGetValue(parts[1], out var slot) && (slot.Find(value) is not null || value == ThemePiece)) { into.Values[key] = value; return true; }
-        if (parts.Length == 3 && Slots.ContainsKey(parts[1]) && Props.TryGetValue(parts[2], out var prop))
-        {
-            if (prop.Options.Any(o => o.Id == value)) { into.Values[key] = value; return true; }
-            if (prop.IsColor && ColorWords.IsHex(value)) { into.Values[key] = ColorWords.Canonical(value); return true; }
-        }
-        return false;
-    }
+    public bool Normalize(string key, object? raw, Selection into) =>
+        raw is string value && bridge.Normalize(key, value, into);
 
     /* ------------------------------------------------------------ dice */
 
     /// <summary>New pieces and properties in every slot in use (the mode stays).</summary>
-    public void Randomize(Selection s, Random random)
-    {
-        for (var pass = 0; pass < 2; pass++) // a new piece may open other slots (a skirt opens Meias)
-        {
-            foreach (var slot in State(s))
-            {
-                var offered = Offered(slot.Slot.Id, s).ToList();
-                var piece = offered[random.Next(offered.Count)];
-                s.Values["outfit." + slot.Slot.Id] = piece.Id;
-                foreach (var p in piece.Props.Where(p => p.Editable))
-                    s.Values[$"outfit.{slot.Slot.Id}.{p.Key}"] = p.Options[random.Next(p.Options.Count)].Id;
-            }
-        }
-    }
+    public void Randomize(Selection s, Random random) => bridge.Randomize(s, random);
 }

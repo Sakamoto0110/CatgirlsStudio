@@ -24,7 +24,7 @@ internal sealed class PoseShelf : UserControl
         list.ItemContainerStyle = Ui.Style("PoseItem");
         VirtualizingPanel.SetScrollUnit(list, ScrollUnit.Pixel);
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        var head = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         head.Children.Add(Ui.Text("Poses", "H2"));
         head.Children.Add(count);
 
@@ -52,7 +52,9 @@ internal sealed class PoseShelf : UserControl
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        foreach (var (el, row) in new (UIElement, int)[] { (head, 0), (search, 1), (cats, 2), (list, 3) })
+        var categories = new ScrollViewer { Content = cats, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        SizeChanged += (_, e) => categories.MaxHeight = Math.Max(75, e.NewSize.Height * .42);
+        foreach (var (el, row) in new (UIElement, int)[] { (head, 0), (search, 1), (categories, 2), (list, 3) })
         {
             Grid.SetRow(el, row);
             grid.Children.Add(el);

@@ -1,6 +1,5 @@
 using System.IO;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
@@ -8,6 +7,7 @@ using System.Windows.Media.Imaging;
 using CatgirlStudio.App.Studio;
 using CatgirlStudio.App.Theme;
 using CatgirlStudio.Core;
+using CatgirlStudio.GraphEngine;
 
 namespace CatgirlStudio.App;
 
@@ -20,16 +20,21 @@ internal static class AppPaths
 
 /// <summary>
 ///   CatgirlStudio.exe                    the app
-///   --fake                               test mode: images are drawn locally, nothing is charged
+///   --simulate                           draw simulated images for either provider (--fake is an alias)
 ///   --out DIR                            save images in an explicit experimental folder
 ///   --data DIR                           keep experimental state outside the default CatgirlStudio-2.5 folder
-///   --live                               explicitly enable the production image transport
 ///   --accent #RRGGBB                     try another accent color (the default is in Theme.xaml)
 ///   --screenshot FILE                    save a picture of the window once it is shown, then quit
 ///   --fake --selftest FILE               walk the main flow and write what happened to FILE (+ FILE.png)
+///   --fake --graph-engine-report FILE    exercise native scene rules and report the loaded SDK identity
+///   --fake --weighted-scene-report FILE --weighted-pilot FILE    test weighted scene authoring without showing a window
+///   --layout-report FILE                 render and exercise the workbench offscreen with disposable state
+///   --workflow-report FILE               verify upscaling, output folders and toolbar interaction offscreen
 /// </summary>
 public partial class App : Application
 {
+    private PackagedGraphEngine? graphEngine;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -38,22 +43,93 @@ public partial class App : Application
         if (Arg(args, "--data") is { } data) AppPaths.Data = Path.GetFullPath(data);
         ThemeColors.Apply(Resources, Arg(args, "--accent"));
 
+        var weightedReport = Arg(args, "--weighted-scene-report");
+        if (weightedReport is null)
+        {
+            Start(args);
+            return;
+        }
+        try
+        {
+            if (!SimulationRequested(args) || Arg(args, "--data") is null || Arg(args, "--out") is null ||
+                Arg(args, "--weighted-pilot") is null)
+                throw new ArgumentException("A weighted scene report requires --simulate, --data, --out and --weighted-pilot.");
+            Start(args, weightedReport);
+        }
+        catch (Exception error)
+        {
+            WeightedSceneSelfTest.Failure(weightedReport, error);
+            Shutdown(1);
+        }
+    }
+
+    void Start(string[] args, string? weightedReport = null)
+    {
         var files = new[] { "catalog.json", "outfits.json", "prefabs.json", "scene25.json" }
             .ToDictionary(file => file, Resource);
-        var catalog = Catalog.Load(Decode(files["catalog.json"]), Decode(files["prefabs.json"]));
-        var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]));
-        var engine = new PromptEngine(catalog, outfit);
-        var shared = SceneCatalog.Load(files["scene25.json"], catalog);
-        var reference = SceneCatalog.Reference(files.ToDictionary(
-            item => item.Key, item => Convert.ToHexStringLower(SHA256.HashData(item.Value))));
-        var composer = new SceneComposer(new SceneSelections(engine), shared, reference);
-        IImageApi api = args.Contains("--live") && !args.Contains("--fake") ? new OpenAiImages() : new FakeImages();
-        var output = Path.GetFullPath(Arg(args, "--out") ?? Path.Combine(AppPaths.Data, "images"));
-        var stableData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CatgirlStudio");
-        if (Within(AppPaths.Data, stableData) || Within(output, stableData) ||
-            Within(AppPaths.Data, ImageStore.DefaultFolder) || Within(output, ImageStore.DefaultFolder))
+        var graphReport = Arg(args, "--graph-engine-report");
+        if (graphReport is not null && (!SimulationRequested(args) || Arg(args, "--data") is null))
+            throw new ArgumentException("--graph-engine-report requires --simulate and a disposable --data directory.");
+        var checkpointReport = Arg(args, "--checkpoint-report");
+        var (api, localEnabled) = ImageTransports(args);
+        LocalGeneration.Enabled = localEnabled;
+        var output = Arg(args, "--out") is { } requestedOutput ? Path.GetFullPath(requestedOutput) : null;
+        if (IsProtectedPath(AppPaths.Data) || output is not null && IsProtectedPath(output))
             throw new InvalidOperationException("Use experimental paths outside the stable Studio folders.");
-        var window = new MainWindow(new Workbench(engine), api, new ImageStore(output), composer);
+        var cache = Arg(args, "--data") is not null
+            ? Path.Combine(AppPaths.Data, "graph-engine")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CatgirlStudio-2.5", "graph-engine");
+        graphEngine = PackagedGraphEngine.Open(files, cache);
+        var catalog = Catalog.Load(Decode(files["catalog.json"]), Decode(files["prefabs.json"]));
+        var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]), graphEngine.Studio);
+        StudioNpcBridge.Configure(catalog, graphEngine.Studio, outfit.GraphModel);
+        var engine = new PromptEngine(catalog, outfit, graphEngine.Studio);
+        var shared = SceneCatalog.Load(files["scene25.json"], catalog, engine.SelectionRules);
+        var reference = graphEngine.Identity.CatalogRef;
+        var composer = new SceneComposer(new SceneSelections(engine, graphEngine.Studio), shared, reference, graphEngine.Studio);
+        var store = ImageStore.Open(AppPaths.Data, output);
+        if (weightedReport is not null)
+        {
+            WeightedSceneSelfTest.Run(weightedReport, Arg(args, "--weighted-pilot")!, composer, new Generation(api, store), graphEngine);
+            Shutdown(0);
+            return;
+        }
+
+        var dice = new GraphDice(composer, graphEngine.Weighted, Resource("weights-v4.json"));
+        if (Arg(args, "--workflow-report") is { } workflowReport)
+        {
+            if (Arg(args, "--data") is null || output is null || File.Exists(workflowReport) ||
+                File.Exists(Path.Combine(AppPaths.Data, "studio.json")))
+                throw new ArgumentException("A workflow report requires fresh --data, --out and report paths.");
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Dispatcher.InvokeAsync(async () =>
+                Shutdown(await StudioWorkflowSelfTest.Run(workflowReport, engine, dice, store, composer, graphEngine.Weighted)));
+            return;
+        }
+        if (Arg(args, "--layout-report") is { } layoutReport)
+        {
+            if (Arg(args, "--data") is null || Arg(args, "--out") is null || File.Exists(layoutReport))
+                throw new ArgumentException("A layout report requires --data, --out and a new report path.");
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Dispatcher.InvokeAsync(() => Shutdown(WorkbenchLayoutTest.Run(layoutReport,
+                () => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer, graphEngine.Weighted))));
+            return;
+        }
+        if (checkpointReport is { } reportPath)
+        {
+            if (Arg(args, "--data") is null || Arg(args, "--out") is null ||
+                File.Exists(reportPath) || File.Exists(Path.Combine(AppPaths.Data, "state.json")))
+                throw new ArgumentException("Use fresh --data, --out and report paths for the checkpoint report.");
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Dispatcher.InvokeAsync(async () =>
+            {
+                var result = await CheckpointTest.Run(reportPath, engine, dice, store, composer, graphEngine.Weighted, localEnabled);
+                Shutdown(result);
+            });
+            return;
+        }
+        var window = new MainWindow(new Workbench(engine, dice: dice), api, store, composer, graphEngine.Weighted);
         MainWindow = window;
         // the batch window only hides when closed, so the app ends with the main window
         ShutdownMode = ShutdownMode.OnMainWindowClose;
@@ -62,9 +138,28 @@ public partial class App : Application
             window.ContentRendered += async (_, _) => { await Task.Delay(800); Snap(window, shot); window.Close(); };
         if (Arg(args, "--selftest") is { } report && api.Fake)
             window.ContentRendered += async (_, _) => await SelfTest.Run(window, report);
+        if (graphReport is not null)
+            window.ContentRendered += (_, _) => Shutdown(GraphEngineSelfTest.Run(window, composer, graphEngine!, graphReport));
         if (args.Contains("--scenes"))
             window.ContentRendered += (_, _) => window.ShowScenes();
         window.Show();
+    }
+
+    static bool SimulationRequested(string[] args) => args.Contains("--simulate") || args.Contains("--fake");
+
+    internal static (IImageApi Cloud, bool LocalEnabled) ImageTransports(string[] args)
+    {
+        if (SimulationRequested(args) || args.Contains("--selftest") || args.Contains("--layout-report") ||
+            args.Contains("--workflow-report")) return (new FakeImages(), false);
+        if (args.Contains("--checkpoint-report")) return (new FakeImages(), args.Contains("--local-smoke"));
+        return (new OpenAiImages(), true);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        LocalGeneration.Shutdown();
+        graphEngine?.Dispose();
+        base.OnExit(e);
     }
 
     static bool Within(string path, string root)
@@ -73,6 +168,10 @@ public partial class App : Application
         return !Path.IsPathRooted(relative) && relative != ".." &&
             !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
     }
+
+    internal static bool IsProtectedPath(string path) =>
+        Within(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CatgirlStudio")) ||
+        Within(path, ImageStore.LegacyFolder);
 
     static string? Arg(string[] args, string name)
     {

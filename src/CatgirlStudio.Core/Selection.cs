@@ -35,27 +35,5 @@ public sealed class Selection
 
     /// <summary>Reads that JSON shape; values that do not fit today's catalog are dropped,
     /// and an old single accessory id becomes a one-item list (see <see cref="PromptEngine.Normalize"/>).</summary>
-    public static Selection FromJson(JsonElement json, PromptEngine engine)
-    {
-        var s = new Selection();
-        if (json.ValueKind != JsonValueKind.Object) return s;
-        if (json.TryGetProperty("prefabId", out var p) && p.ValueKind == JsonValueKind.String) s.PrefabId = p.GetString()!;
-        if (json.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var v in values.EnumerateObject())
-            {
-                var raw = v.Value.ValueKind switch
-                {
-                    JsonValueKind.String => (object)v.Value.GetString()!,
-                    JsonValueKind.Array => v.Value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList(),
-                    _ => null
-                };
-                engine.Normalize(v.Name, raw, s);
-            }
-        }
-        if (json.TryGetProperty("custom", out var custom) && custom.ValueKind == JsonValueKind.Object)
-            foreach (var c in custom.EnumerateObject())
-                if (c.Value.ValueKind == JsonValueKind.String && engine.Catalog.Vars.ContainsKey(c.Name)) s.Custom[c.Name] = c.Value.GetString()!;
-        return s;
-    }
+    public static Selection FromJson(JsonElement json, PromptEngine engine) => engine.SelectionRules.ReadLegacy(json);
 }

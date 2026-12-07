@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -19,22 +22,27 @@ internal sealed class PromptPanel : UserControl
     readonly TextBlock count = Ui.Text("", "Small", new Thickness(10, 5, 0, 0));
     readonly TextBlock tags = Ui.Text("", "Small", new Thickness(0, 4, 0, 10));
     // both texts can be edited by hand (Code is read-only by default)
-    readonly TextBox prompt = new() { Style = Ui.Style("Code"), IsReadOnly = false, AcceptsReturn = true };
+    readonly TextBox prompt = new() { Style = Ui.Style("Code"), IsReadOnly = false, AcceptsReturn = true, MinHeight = 96 };
     readonly DockPanel manualBar = new() { Margin = new Thickness(0, 8, 0, 0) };
     readonly TextBlock manualNote = Ui.Text("", "Small");
     bool rendering;
     string lastBuiltEdit = "";
     readonly TextBlock status = Ui.Text("", "Small", new Thickness(0, 0, 0, 4));
     readonly TextBlock editHint = Ui.Text("", "Small", new Thickness(0, 2, 0, 8));
-    readonly TextBox edit = new() { Style = Ui.Style("Code"), IsReadOnly = false, AcceptsReturn = true, MinHeight = 70 };
+    readonly TextBox edit = new() { Style = Ui.Style("Code"), IsReadOnly = false, AcceptsReturn = true, MinHeight = 90 };
     RowDefinition? editRow;
     readonly WrapPanel editActions = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly TextBox favName = Ui.Input("Nome da combinação");
     readonly ListBox favs = new();
     readonly DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
+    internal Button CollapseButton { get; } = new()
+    {
+        Style = Ui.Style("Icon"), Content = "\uE76C", ToolTip = "Recolher prompt",
+        Width = 26, Height = 26, VerticalAlignment = VerticalAlignment.Top
+    };
 
     /// <summary>"Aplicar nesta imagem": the studio panel wires and labels it.</summary>
-    public Button ApplyButton { get; } = Ui.IconTextButton(Ui.IconSparkle, "Aplicar nesta imagem", primary: true);
+    public Button ApplyButton { get; } = Ui.IconTextButton(Ui.IconSparkle, "Aplicar nesta imagem", primary: true, wrap: true);
 
     /// <summary>The quick-edit request as it reads in the box (edited by hand or not).</summary>
     public string EditText => edit.Visibility == Visibility.Visible ? edit.Text.Trim() : "";
@@ -50,9 +58,10 @@ internal sealed class PromptPanel : UserControl
         favs.MouseDoubleClick += (_, _) => LoadFavorite();
         status.Foreground = Ui.Res<Brush>("Ok");
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal };
-        head.Children.Add(Ui.Text("Prompt", "H2"));
-        head.Children.Add(count);
+        AutomationProperties.SetName(CollapseButton, "Recolher prompt");
+        DockPanel.SetDock(CollapseButton, Dock.Right);
+        var title = new WrapPanel { Children = { Ui.Text("Prompt", "H2"), count } };
+        var head = new DockPanel { Children = { CollapseButton, title } };
 
         var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
         actions.Children.Add(Ui.IconTextButton(Ui.IconCopy, "Copiar prompt", primary: true, (_, _) => Copy(wb.PromptText, "Prompt copiado. Cole no ChatGPT.")));
@@ -71,6 +80,7 @@ internal sealed class PromptPanel : UserControl
         edit.ToolTip = "Dá para editar à mão antes de aplicar ou copiar; volta ao montado quando você muda outro campo.";
 
         editActions.Children.Add(ApplyButton);
+        editActions.SizeChanged += (_, e) => ApplyButton.MaxWidth = e.NewSize.Width;
         editActions.Children.Add(Ui.Button("Copiar ajuste", click: (_, _) => Copy(EditText, "Pedido de ajuste copiado.")));
         editActions.Children.Add(Ui.Button("Usar o atual como base", click: (_, _) => { wb.MarkSent(); Say("O prompt atual virou a nova base."); }));
 
@@ -87,16 +97,25 @@ internal sealed class PromptPanel : UserControl
 
         // the prompt above, the quick edit and favorites below; the line between them drags
         var star = new GridLength(1, GridUnitType.Star);
-        var top = Ui.Rows((head, GridLength.Auto), (tags, GridLength.Auto), (prompt, star), (manualBar, GridLength.Auto), (actions, GridLength.Auto), (status, GridLength.Auto));
+        var resize = new Thumb
+        {
+            Style = Ui.Style("PromptResizeGrip"), HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.SizeNS,
+            ToolTip = "Arraste para ajustar a altura do texto · clique duas vezes para restaurar"
+        };
+        AutomationProperties.SetName(resize, "Ajustar altura do texto do prompt");
+        var editor = new DockPanel { Children = { resize, prompt } };
+        DockPanel.SetDock(resize, Dock.Bottom);
+        var top = Ui.Rows((head, GridLength.Auto), (tags, GridLength.Auto), (editor, star), (manualBar, GridLength.Auto), (actions, GridLength.Auto), (status, GridLength.Auto));
         var bottom = Ui.Rows(
             (Ui.Text("Ajuste rápido", "H2"), GridLength.Auto), (editHint, GridLength.Auto),
             (edit, GridLength.Auto), (editActions, GridLength.Auto),
             (Ui.Text("Favoritos", "H2", new Thickness(0, 16, 0, 0)), GridLength.Auto), (favForm, GridLength.Auto),
             (favs, star), (favActions, GridLength.Auto));
         favs.MinHeight = 60;
+        bottom.RowDefinitions[6].MinHeight = favs.MinHeight;
         // the edit text and the favorites list share what the lower part has
         editRow = bottom.RowDefinitions[2];
-        Content = Layout.SplitRows("promptSplit", top, bottom, defaultTop: 0.45, minTop: 220, minBottom: 340);
+        Content = Layout.SplitRows("promptSplit", top, bottom, defaultTop: 0.45, minTop: 304, minBottom: 408, resizeTop: resize);
 
         statusTimer.Tick += (_, _) => { status.Text = ""; statusTimer.Stop(); };
         wb.Changed += Render;
@@ -128,7 +147,11 @@ internal sealed class PromptPanel : UserControl
         if (req.Text != lastBuiltEdit) { edit.Text = req.Text; lastBuiltEdit = req.Text; }
         var hasEdit = req.Text.Length > 0;
         edit.Visibility = editActions.Visibility = hasEdit ? Visibility.Visible : Visibility.Collapsed;
-        if (editRow != null) editRow.Height = hasEdit ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        if (editRow != null)
+        {
+            editRow.MinHeight = hasEdit ? edit.MinHeight : 0;
+            editRow.Height = hasEdit ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        }
 
         var selected = (favs.SelectedItem as ListBoxItem)?.Tag;
         favs.Items.Clear();

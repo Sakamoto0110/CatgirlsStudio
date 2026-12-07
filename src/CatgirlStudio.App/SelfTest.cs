@@ -88,8 +88,7 @@ internal static class SelfTest
                 {
                     var started = DateTime.Now;
                     await st.UpscaleWith(scale, tta);
-                    var file = Path.Combine(Path.GetDirectoryName(first.Path)!, $"{scale}x" + (tta ? "-tta" : ""), Path.GetFileName(first.Path));
-                    if (File.Exists(file))
+                    if (st.Gen.Store.UpscaledPath(first, scale, tta) is { } file)
                     {
                         var p = Png.Read(file);
                         log.Add($"{scale}x{(tta ? " TTA" : "")} -> {p.Width}x{p.Height}, alpha {ImageOps.MinAlpha(p.Bgra)}..{ImageOps.MaxAlpha(p.Bgra)}, {(int)(DateTime.Now - started).TotalSeconds} s");

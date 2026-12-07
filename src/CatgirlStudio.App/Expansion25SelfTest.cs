@@ -71,7 +71,7 @@ internal static class Expansion25SelfTest
         var hipField = Walk<SingleField>(scene).Single(field => field.Key == "hipWidth");
         var morphologyLock = Walk<ToggleButton>(hipField).Single(button => button.ToolTip is string tip && tip.StartsWith("Travar:", StringComparison.Ordinal));
         morphologyLock.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-        Check("morphology lock disables the actual axis dice", SceneSelections.IsLocked(scene.Draft.Characters[ids[0]].Locks, "hipWidth") &&
+        Check("morphology lock disables the actual axis dice", main.Bench.Engine.SelectionRules.IsLocked(scene.Draft.Characters[ids[0]].Locks, "hipWidth") &&
             Walk<Button>(hipField).Any(button => !button.IsEnabled && button.ToolTip is string tip && tip.StartsWith("Sortear ", StringComparison.Ordinal)));
         EditParticipant(1);
         ChooseAxis("bustSize", "large");
@@ -92,6 +92,8 @@ internal static class Expansion25SelfTest
             picker.SelectedItem = picker.Items.OfType<ComboBoxItem>().Single(item => item.Content as string == value);
         }
         scene.Draft.Characters[ids[0]].Attributes["idlePose"] = JsonSerializer.SerializeToElement("neutral");
+        scene.Draft.Characters[ids[0]].Pose = new("idle");
+        scene.Draft.Characters[ids[1]].Pose = new("idle");
         scene.Open(scene.Draft);
         Choose("SceneAction", "Read");
         Choose("SceneAction2", "Turn a page");
@@ -119,6 +121,13 @@ internal static class Expansion25SelfTest
         ChooseCatalog("exp2-beach-black");
         ChooseCatalog("exp2-light-golden");
         ChooseCatalog("exp2-rose-noir");
+        ChooseCatalog("landscape");
+        var formatLine = scene.Composition.Text.Split('\n').Single(line => line.StartsWith("Format: ", StringComparison.Ordinal));
+        Check("landscape format leaves composition free", formatLine.Contains("1536x1024", StringComparison.Ordinal) &&
+            !scene.Composition.Text.Contains("desktop icons", StringComparison.Ordinal));
+        ChooseCatalog("wallpaper-right");
+        Check("wallpaper composition keeps the selected format", scene.Composition.Text.Contains(formatLine, StringComparison.Ordinal) &&
+            scene.Composition.Text.Contains("room for desktop icons", StringComparison.Ordinal));
         const string landscape = "black volcanic sand beach with contrasting pale surf and distant cliffs";
         const string lighting = "low warm golden sunlight";
         const string palette = "dusty rose, charcoal and restrained warm accents";
@@ -149,6 +158,12 @@ internal static class Expansion25SelfTest
             !saved.Prompt.Contains("Medium bust volume.", StringComparison.Ordinal) &&
             saved.Meta["sceneDraft"]?["characters"]?[ids[0]]?["attributes"]?["bustSize"]?.GetValue<string>() == "small" &&
             saved.Meta["sceneDraft"]?["characters"]?[ids[1]]?["attributes"]?["bustSize"]?.GetValue<string>() == "large");
+        Check("scene sidecar records simulated transport, format and immutable evidence", saved is not null &&
+            saved.Meta["transport"]?.GetValue<string>() == "simulated" && saved.Meta["size"]?.GetValue<string>() == "1536x1024" &&
+            saved.Meta["sceneDraft"]?["scene"]?["attributes"]?["composition"]?.GetValue<string>() == "wallpaper-right" &&
+            saved.Meta["sceneEffective"]?["diagnostics"]?.AsArray().Count > 0 &&
+            saved.Meta["imageSha256"]?.GetValue<string>() == Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(saved.Path))) &&
+            saved.Meta["promptSha256"]?.GetValue<string>() == Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(saved.Prompt))));
 
         Count(2);
         var reference = main.Studio.Gen.Store.Recent(10).First();
@@ -159,7 +174,7 @@ internal static class Expansion25SelfTest
             scene.Composition.References.Select(r => r.CharacterId).SequenceEqual(ids));
         scene.Draft.Characters[ids[1]].References = null;
         var single = scene.Draft.Clone();
-        single.SetActive([ids[0]]);
+        single.ActiveCharacterIds.Remove(ids[1]);
         scene.Open(single);
         scene.Enqueue();
         var refJob = scene.Queue.Jobs.Last();
@@ -173,7 +188,8 @@ internal static class Expansion25SelfTest
         var imported = scene.Draft.Clone();
         var thirdId = "third-fixture";
         imported.Characters.Add(thirdId, new CharacterDraft { Alias = "Kira" });
-        imported.SetActive([.. ids, thirdId]);
+        imported.ActiveCharacterIds.Clear();
+        imported.ActiveCharacterIds.AddRange([.. ids, thirdId]);
         var original = imported.Serialize();
         scene.Open(imported);
         var count = scene.Queue.Jobs.Count;
@@ -194,7 +210,7 @@ internal static class Expansion25SelfTest
         Check("morphology favorite reload keeps both actors and the axis lock",
             loaded.Characters[ids[0]].Attributes["bustSize"].GetString() == "medium" &&
             loaded.Characters[ids[1]].Attributes["bustSize"].GetString() == "large" &&
-            SceneSelections.IsLocked(loaded.Characters[ids[0]].Locks, "hipWidth"));
+            main.Bench.Engine.SelectionRules.IsLocked(loaded.Characters[ids[0]].Locks, "hipWidth"));
         scene.Close();
     }
 }

@@ -124,8 +124,8 @@ internal static class Expansion02Checks
         variantBuilder["props"]!["exp2SwimFinish"]!["fixed"] = "exp2-pique";
         variantBuilder["en"] = variantBuilder["en"]!.GetValue<string>() + " with {{accentColor}} piping";
         VariantPiece("feet", "loafers")["modestyProfile"] = "swimwear";
-        var variantOutfit = new OutfitEngine(engine.Catalog, variant.ToJsonString());
-        var variantEngine = new PromptEngine(engine.Catalog, variantOutfit);
+        var variantOutfit = new OutfitEngine(engine.Catalog, variant.ToJsonString(), engine.StudioGraph);
+        var variantEngine = new PromptEngine(engine.Catalog, variantOutfit, engine.StudioGraph);
         var reciprocal = variantEngine.Build(layers).Text;
         Check("reciprocal coverage hides both pieces after collecting covers", Hidden(variantOutfit, layers, "underTop", "top") &&
             !reciprocal.Contains("cotton bra") && !reciprocal.Contains("swim top") && !reciprocal.Contains(outfit.Modesty["resort"]) &&
@@ -137,7 +137,7 @@ internal static class Expansion02Checks
             variantOutfit.PropValue("full", fixedFinish, builder) == "exp2-pique" && variantText.Contains("(#7FB3D5) piping"));
         coveredBra["modestyProfile"] = "unknown-profile";
         var rejected = false;
-        try { _ = new OutfitEngine(engine.Catalog, variant.ToJsonString()); }
+        try { _ = new OutfitEngine(engine.Catalog, variant.ToJsonString(), engine.StudioGraph); }
         catch (InvalidDataException e) { rejected = e.Message.Contains("underTop/softbra") && e.Message.Contains("unknown-profile"); }
         Check("catalog with an unresolved profile is rejected", rejected);
 

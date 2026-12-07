@@ -72,7 +72,6 @@ public sealed class Catalog
 
     /// <summary>The variables that make up who the character is, in catalog order.</summary>
     public IEnumerable<VarDef> IdentityVars => Vars.Values.Where(v => v.Identity && !v.SceneOnly);
-    public IEnumerable<VarDef> SceneIdentityVars => Vars.Values.Where(v => v.Identity);
 
     public static Catalog Load(string catalogJson, string prefabsJson)
     {

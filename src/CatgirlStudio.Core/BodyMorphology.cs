@@ -14,15 +14,17 @@ public static class BodyMorphology
 
     public static bool IsField(string key) => Fields.Contains(key, StringComparer.Ordinal);
 
-    internal static bool HasSceneOnlySelection(Catalog catalog, Selection selection) => Fields.Any(key =>
-        catalog.Vars.TryGetValue(key, out var field) && field.SceneOnly &&
-        selection.Values.TryGetValue(key, out var value) && value != Unspecified);
-
-    internal static string Describe(PromptEngine engine, Selection selection)
+    internal static string Describe(PromptEngine engine, Selection selection, string? crop = null)
     {
         var descriptions = new List<string>();
         foreach (var key in Fields)
         {
+            if (crop is "portrait" or "waist" or "closeabove" or "knees")
+            {
+                if (key is "height" or "proportions" or "legProportion") continue;
+                if (crop != "knees" && key is "gluteSize" or "hipWidth" or "thighThickness") continue;
+                if (crop == "portrait" && key != "shoulderWidth") continue;
+            }
             if (!selection.Values.TryGetValue(key, out var value) || value == Unspecified) continue;
             var option = engine.Catalog.Vars[key].Find(value);
             var text = option?.Field("sceneText") ?? option?.En ?? engine.OptionText(key, selection);
@@ -30,6 +32,7 @@ public static class BodyMorphology
             if (text.Length != 0) descriptions.Add(text + ".");
         }
         if (descriptions.Count == 0) return "";
+        if (crop != null) return string.Join(" ", descriptions);
         descriptions.Add("Apply these independent proportions to this adult character. Fit clothing to them. " +
             "Prefer the selected proportions over any shape implied by clothing, pose, or rendering style.");
         return string.Join(" ", descriptions);

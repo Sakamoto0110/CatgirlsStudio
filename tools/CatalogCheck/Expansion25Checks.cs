@@ -1,18 +1,25 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using CatgirlStudio.Core;
+using CatgirlStudio.GraphEngine;
 
 internal static class Expansion25Checks
 {
-    public static void Run(PromptEngine engine, string data, List<string> problems, string? output, string? contextReport)
+    public static void Run(PromptEngine engine, IReadOnlyDictionary<string, byte[]> files, PackagedGraphEngine native,
+        List<string> problems, string? output, string? contextReport, string? replayPlan,
+        string? historicalBatch, string? consolidationOracle, string? consolidationReport)
     {
-        var filenames = new[] { "catalog.json", "outfits.json", "prefabs.json", "scene25.json" };
-        var hashes = filenames.ToDictionary(file => file,
-            file => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(data, file)))));
-        var vocabulary = SceneCatalog.Load(File.ReadAllBytes(Path.Combine(data, "scene25.json")), engine.Catalog);
-        var composer = new SceneComposer(new SceneSelections(engine), vocabulary, SceneCatalog.Reference(hashes));
+        var hashes = files.ToDictionary(row => row.Key, row => Convert.ToHexStringLower(SHA256.HashData(row.Value)));
+        var vocabulary = SceneCatalog.Load(files["scene25.json"], engine.Catalog, engine.SelectionRules);
+        var reference = SceneCatalog.Reference(hashes);
+        var selections = new SceneSelections(engine, native.Studio);
+        var composer = new SceneComposer(selections, vocabulary, reference, native.Studio);
+        GraphEngineChecks.Run(composer, native, problems, historicalBatch);
+        if (consolidationOracle is not null)
+            StudioDifferentialChecks.Run(composer, consolidationOracle, consolidationReport, problems);
         ContextCoverageChecks.Run(engine, composer, problems, contextReport);
         BodyMorphologyChecks.Run(engine, composer, problems, output);
+        Scene252Checks.Run(composer, problems, output, replayPlan);
         var draft = composer.New();
         var a = draft.ActiveCharacterIds.Single();
         var first = draft.Characters[a];
@@ -35,12 +42,14 @@ internal static class Expansion25Checks
             {
                 active = document.ActiveCharacterIds, stored = document.Characters.Count,
                 actions = composed.EffectiveActions, interactions = composed.EffectiveInteractions,
-                responses = composed.EffectiveResponses
+                responses = composed.EffectiveResponses, attention = composed.EffectiveAttention
             }, SceneDraft.Json));
         }
 
         first.Alias = "Ayla";
         second.Alias = "Mira";
+        first.Pose = new("idle");
+        second.Pose = new("idle");
         first.Attributes["idlePose"] = Value("neutral");
         first.Attributes["hairColor"] = Value("honey");
         second.Attributes["hairColor"] = Value("platinum");
@@ -67,13 +76,13 @@ internal static class Expansion25Checks
         Sample("two", draft, two);
 
         second.Alias = "  AYLA ";
-        Check("ui-06 ambiguous alias", draft.ResolveAlias("ayla").Count == 2 && draft.ResolveAlias(b).SequenceEqual([b]));
+        Check("ui-06 ambiguous alias", composer.ResolveAlias(draft, "ayla").Count == 2 && composer.ResolveAlias(draft, b).SequenceEqual([b]));
         second.Alias = "Mira";
         var copied = composer.Selections.CopyAppearance(draft, a, b, ["hairColor", "eyeColor", "theme"]);
         Check("ui-04 selective locked copy", copied.SequenceEqual(["eyeColor"]) &&
             second.Attributes["hairColor"].GetString() == "platinum" && second.Action is null);
 
-        draft.SetActive([]);
+        composer.Activate(draft, []);
         var zero = composer.Build(draft);
         Check("ui-00 strict scene only", zero.Text.Contains("wide white-sand beach with turquoise water and a clean open horizon") &&
             zero.Text.Contains("low warm golden sunlight with a soft edge light") &&
@@ -85,36 +94,38 @@ internal static class Expansion25Checks
         var savedZero = SceneDraft.Parse(draft.Serialize());
         Check("ui-22 suspended JSON round trip", savedZero.ActiveCharacterIds.Count == 0 &&
             savedZero.Characters[b].Locks.Contains("attributes.hairColor") && savedZero.Interactions[0].Response?.TypeId == "look-toward-source");
-        draft.SetActive([b]);
+        composer.Activate(draft, [b]);
         var one = composer.Build(draft);
         Sample("one", draft, one);
         Check("ui-11 inactive endpoints", !one.Text.Contains("speaks to") &&
             one.Issues.Any(i => i.Scope == "interaction/talk" && i.Kind == SceneIssueKind.Inactive));
-        draft.SetActive([a, b]);
+        composer.Activate(draft, [a, b]);
         Check("ui-02 restore stored values and order", draft.ActiveCharacterIds.SequenceEqual([a, b]) &&
             draft.Characters[a].Action?.Action2Id == "turn-page" && composer.Build(draft).Text.Contains("speaks to"));
 
-        first.Action.Select("photograph");
+        composer.SelectAction(draft, a, "photograph");
         var changedAction = composer.Build(draft);
         Check("ui-07 action domain and retained input", changedAction.Text.Contains("Takes a photograph.") &&
             !changedAction.Text.Contains("Turns a page.") && first.Action.RetainedAction2?["read"] == "turn-page" &&
             vocabulary.Actions.Single(x => x.Id == "photograph").AllowedAction2Ids.SequenceEqual(["adjust-camera"]));
-        first.Action.Select("read");
-        Check("ui-08 action complement restore", first.Action.Action2Id == "turn-page" && composer.Build(draft).Text.Contains("Turns a page."));
-        first.Action.Select("walk");
+        composer.SelectAction(draft, a, "read");
+        Check("ui-08 action complement restore", first.Action.Action2Id == "turn-page" && composer.Build(draft).Text.Contains("Turns a page"));
+        composer.SelectAction(draft, a, "walk");
+        Check("mapped walk emits for a compatible pose", composer.Build(draft).EffectiveActions?.GetValueOrDefault(a) == "walk");
+        first.Action.ActionId = "future-action";
         var unknown = composer.Build(draft);
         Check("ui-20 unknown distinct from invalid", unknown.Valid && unknown.Issues.Any(i => i.Scope == a + "/action" &&
             i.Kind == SceneIssueKind.Unknown) && !unknown.Text.Contains("Walks through"));
         first.Action = null;
 
-        exchange.SelectType("wave-to");
-        exchange.SelectResponse("wave-back");
+        composer.SelectInteractionType(draft, exchange.Id, "wave-to");
+        composer.SelectResponse(draft, exchange.Id, "wave-back");
         Check("ui-09 response target context", composer.Build(draft).Text.Contains("Participant 2 waves back."));
-        exchange.SelectType("point-out");
+        composer.SelectInteractionType(draft, exchange.Id, "point-out");
         Check("ui-09 response remains stored", exchange.RetainedResponses?["wave-to"].TypeId == "wave-back" &&
             !composer.Build(draft).Text.Contains("waves back"));
-        exchange.SelectType("wave-to");
-        exchange.SelectResponse("look-toward-source");
+        composer.SelectInteractionType(draft, exchange.Id, "wave-to");
+        composer.SelectResponse(draft, exchange.Id, "look-toward-source");
         var reverse = new InteractionDraft { Id = "reverse", SourceId = b, TargetId = a, TypeId = "talk-to" };
         draft.Interactions.Add(reverse);
         var reciprocal = composer.Build(draft);
@@ -132,12 +143,13 @@ internal static class Expansion25Checks
         var n = composer.Build(draft);
         Sample("three", draft, n);
         Check("ui-12 core is N", n.Valid && n.Text.Contains("Participant 3") && draft.Characters.Count == 3);
-        draft.SetActive([b, a]);
+        composer.Activate(draft, [b, a]);
         Check("ui-13 variant retains third", SceneDraft.Parse(draft.Serialize()).Characters.Count == 3 &&
             SceneDraft.Parse(draft.Serialize()).ActiveCharacterIds.SequenceEqual([b, a]));
         draft.ActiveCharacterIds.Add(a);
         Check("ui-23 derived count rejects duplicate", !composer.Build(draft).Valid);
-        draft.SetActive([a, b]);
+        draft.ActiveCharacterIds.RemoveAt(draft.ActiveCharacterIds.Count - 1);
+        composer.Activate(draft, [a, b]);
         draft.Interactions.Clear();
         first.Outfit.Mode = "ready";
         first.Outfit.Slots["full"] = new SceneOutfitSlot { PieceId = "exp2-bikini-classic" };
@@ -164,7 +176,10 @@ internal static class Expansion25Checks
         Sample("legacy-migrated", migrated, composer.Build(migrated));
 
         if (output is not null)
-            File.WriteAllText(Path.Combine(output, "core-checks.json"), JsonSerializer.Serialize(new { hashes, composer.CatalogRef, passes }, SceneDraft.Json));
+            File.WriteAllText(Path.Combine(output, "core-checks.json"), JsonSerializer.Serialize(new
+            {
+                hashes, composer.CatalogRef, passes, expectedInstanceCounts = new { first = "2", second = "2" }
+            }, SceneDraft.Json));
         Console.WriteLine($"Scene 2.5 focused Core checks: {passes.Count} passed");
     }
 }

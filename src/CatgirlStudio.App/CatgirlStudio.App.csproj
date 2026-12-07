@@ -13,6 +13,7 @@
 
     <!-- Icon shown by Explorer and the taskbar for the executable (from vD-Resources: neko-purple-light). -->
     <ApplicationIcon>Resources\neko-purple-light.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
 
     <!--
       The default publish uses the installed .NET Desktop Runtime.
@@ -33,12 +34,14 @@
     <EmbeddedResource Include="..\..\data\prefabs.json" LogicalName="CatgirlStudio.prefabs.json" />
     <EmbeddedResource Include="..\..\data\outfits.json" LogicalName="CatgirlStudio.outfits.json" />
     <EmbeddedResource Include="..\..\data\scene25.json" LogicalName="CatgirlStudio.scene25.json" />
+    <EmbeddedResource Include="..\..\data\weights-v4.json" LogicalName="CatgirlStudio.weights-v4.json" />
     <!-- window icon, as a WPF resource (pack URI) -->
     <Resource Include="Resources\neko-purple-light.ico" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\CatgirlStudio.Core\CatgirlStudio.Core.csproj" />
+    <ProjectReference Include="..\CatgirlStudio.GraphEngine\CatgirlStudio.GraphEngine.csproj" />
   </ItemGroup>
 
   <Target Name="CopyBundledRuntimeNotices" AfterTargets="Publish" Condition="'$(SelfContained)' == 'true'">

@@ -30,10 +30,11 @@ internal static class Upscaler
         return null;
     }
 
-    /// <summary>Writes outDir\name.png at 2, 3 or 4 times the size and returns its path. TTA runs
+    /// <summary>Returns a PNG at 2, 3 or 4 times the size. TTA runs
     /// the model on 8 flipped/rotated copies and averages them: cleaner edges, about 8x slower.</summary>
-    public static async Task<string> Upscale(string pngPath, string outDir, int scale, bool tta, CancellationToken ct = default)
+    public static async Task<byte[]> Upscale(string pngPath, UpscaleOptions options, CancellationToken ct)
     {
+        var (scale, tta) = options;
         if (scale is < 2 or > 4) throw new ArgumentOutOfRangeException(nameof(scale), "realesr-animevideov3 has x2, x3 and x4 models");
         var exe = Find() ?? throw new StudioException($"Não achei o Real-ESRGAN. Baixe o realesrgan-ncnn-vulkan-20220424-windows.zip de {DownloadUrl} e extraia numa pasta \"realesrgan\" ao lado do app.");
         var src = Png.Read(pngPath);
@@ -61,23 +62,29 @@ internal static class Upscaler
                 psi.ArgumentList.Add(a);
             if (tta) psi.ArgumentList.Add("-x");
             using var process = Process.Start(psi) ?? throw new StudioException("Não consegui abrir o Real-ESRGAN.");
-            var errors = process.StandardError.ReadToEndAsync(ct);
-            _ = process.StandardOutput.ReadToEndAsync(ct);
-            await process.WaitForExitAsync(ct);
+            using var stop = ct.Register(() =>
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            });
+            var errors = process.StandardError.ReadToEndAsync();
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            // Wait for the owned process to exit even on cancellation before removing its files.
+            await process.WaitForExitAsync();
+            var stderr = await errors;
+            await stdout;
+            ct.ThrowIfCancellationRequested();
             var colorOut = Path.Combine(output.FullName, "color.png");
             var alphaOut = Path.Combine(output.FullName, "alpha.png");
             if (process.ExitCode != 0 || !File.Exists(colorOut) || (hasAlpha && !File.Exists(alphaOut)))
             {
-                var tail = string.Join(" / ", (await errors).Trim().Split('\n').TakeLast(3));
+                var tail = string.Join(" / ", stderr.Trim().Split('\n').TakeLast(3));
                 throw new StudioException($"O Real-ESRGAN falhou (código {process.ExitCode}): {tail}");
             }
 
             var big = Png.Read(colorOut);
             var merged = hasAlpha ? ImageOps.Merge(big.Bgra, Png.Read(alphaOut).Bgra) : big.Bgra;
-            Directory.CreateDirectory(outDir);
-            var dest = Path.Combine(outDir, Path.GetFileName(pngPath));
-            await File.WriteAllBytesAsync(dest, Png.Encode(new Pixels(merged, big.Width, big.Height)), ct);
-            return dest;
+            return Png.Encode(new Pixels(merged, big.Width, big.Height));
         }
         finally
         {

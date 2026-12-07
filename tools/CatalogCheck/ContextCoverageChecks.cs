@@ -7,11 +7,11 @@ using CatgirlStudio.Core;
 internal static class ContextCoverageChecks
 {
     static readonly string[] Fields =
-        ["background", "format", "camera", "focus", "palette", "style", "sceneLighting", "coastalWeather", "beachProps", "sceneAccentColor"];
+        ["background", "format", "composition", "camera", "focus", "palette", "style", "sceneLighting", "coastalWeather", "beachProps", "sceneAccentColor"];
 
     static readonly Dictionary<string, string> SceneComponents = new(StringComparer.Ordinal)
     {
-        ["background"] = "Background", ["format"] = "Format", ["camera"] = "Camera", ["focus"] = "Focus",
+        ["background"] = "Background", ["format"] = "Format", ["composition"] = "Composition", ["camera"] = "Camera", ["focus"] = "Focus",
         ["palette"] = "Palette", ["style"] = "Style", ["sceneLighting"] = "Lighting",
         ["coastalWeather"] = "Coastal conditions", ["beachProps"] = "Scene prop"
     };
@@ -75,8 +75,8 @@ internal static class ContextCoverageChecks
                 Set(draft, "background", context);
                 Set(draft, "format", "square");
                 Set(draft, "focus", "scenery");
-                Set(draft, "camera", field == "format" && count > 0 ? "full" : "dutch");
-                if (count > 0 && field is "camera" or "format" or "focus")
+                Set(draft, "camera", field == "composition" && count > 0 ? "full" : "dutch");
+                if (count > 0 && field is "camera" or "composition" or "focus")
                     draft.Scene.Targets[field] = new("character", draft.ActiveCharacterIds[^1]);
                 if (count > 0 && option.Id == "exp2-seated-editorial")
                     draft.Characters[draft.ActiveCharacterIds[^1]].Pose = new("ed-stool");
@@ -97,8 +97,14 @@ internal static class ContextCoverageChecks
                 Verify(option, field, count, actual, outcome, made, problems);
                 var allowed = field switch
                 {
+                    "background" when option.Id is "transparent" or "white" or "tint" && count == 0 =>
+                        new[] { "Background", "Lighting", "Coastal conditions", "Focus", "Camera", "Style", "Palette" },
+                    "background" when option.Id is "transparent" or "white" or "tint" =>
+                        new[] { "Background", "Lighting", "Coastal conditions", "Focus" },
                     "background" => new[] { "Background", "Lighting", "Coastal conditions" },
                     "sceneAccentColor" => ["Background", "Palette"],
+                    "camera" when count > 0 && option.Id is "closeabove" or "portrait" or "waist" or "knees" =>
+                        ["Camera", $"Participant {count}/Appearance"],
                     _ => new[] { SceneComponents[field] }
                 };
                 VerifyChangedComponents($"scene {field}/{option.Id} at {count} active", control, made, allowed, problems);
@@ -174,7 +180,7 @@ internal static class ContextCoverageChecks
                 else
                 {
                     entries.Add(lines[0].StartsWith("Action: ", StringComparison.Ordinal) ? "Action" :
-                        lines[0].StartsWith("Interaction ", StringComparison.Ordinal) ? lines[0] : "Closing", block);
+                        lines[0] == "Interactions in the same moment" ? lines[0] : "Closing", block);
                 }
             }
             return entries;
@@ -192,7 +198,7 @@ internal static class ContextCoverageChecks
     {
         var draft = composer.New();
         while (draft.ActiveCharacterIds.Count < count) composer.Selections.AddCharacter(draft);
-        if (count == 0) draft.SetActive([]);
+        if (count == 0) composer.Activate(draft, []);
         return draft;
     }
 
@@ -202,7 +208,7 @@ internal static class ContextCoverageChecks
         var needsPeople = field switch
         {
             "camera" => option.Id is not ("high" or "dutch" or "exp2-pool-eye-level"),
-            "format" => option.Id == "mascot",
+            "composition" => option.Id == "mascot",
             "focus" => option.Id is "face" or "outfit",
             _ => false
         };
@@ -279,16 +285,16 @@ internal static class ContextCoverageChecks
 
         Check("automatic N-person camera and focus", result => Camera(result, "of the participants.") &&
             result.Text.Contains("Give the faces primary emphasis", StringComparison.Ordinal));
-        draft.SetActive([ids[0]]);
+        composer.Activate(draft, [ids[0]]);
         Check("automatic singular camera and focus", result => Camera(result, "of the participant.") &&
             result.Text.Contains("Give the face primary emphasis", StringComparison.Ordinal));
-        draft.SetActive(ids);
+        composer.Activate(draft, ids);
         draft.Scene.Targets["camera"] = new("character", ids[1]);
         Check("explicit second participant", result => Camera(result, "of Participant 2."));
         draft.Interactions.Add(new() { Id = "target-pair", SourceId = ids[0], TargetId = ids[2], TypeId = "talk-to" });
         draft.Scene.Targets["camera"] = new("interaction", "target-pair");
         Check("effective interaction camera", result => Camera(result, "of Participant 1 and Participant 3."));
-        draft.SetActive([ids[1]]);
+        composer.Activate(draft, [ids[1]]);
         Check("suspended interaction is not retargeted", result => !Camera(result, "") &&
             Inactive(result, "camera", "selected target is unavailable"));
 
@@ -296,11 +302,12 @@ internal static class ContextCoverageChecks
         draft.Scene.Targets["camera"] = new("scene");
         Check("explicit environment alongside a participant", result => Camera(result, "looking down over the setting") &&
             !Camera(result, "Participant"));
-        draft.SetActive([]);
-        draft.Scene.Targets["format"] = new("character", ids[0]);
+        composer.Activate(draft, []);
+        Set(draft, "composition", "wallpaper-right");
+        draft.Scene.Targets["composition"] = new("character", ids[0]);
         Check("suspended subject retains usable environment variant", result =>
             result.Text.Contains("21:9 ultrawide", StringComparison.Ordinal) &&
-            Inactive(result, "format", "uses its environment wording"));
+            Inactive(result, "composition", "uses its environment wording"));
 
         Set(draft, "camera", "exp2-pool-eye-level");
         Set(draft, "sceneLighting", "exp2-light-pool-reflect");
@@ -323,7 +330,7 @@ internal static class ContextCoverageChecks
         var accent = ColorWords.Phrase(hex);
         Check("hex scene accent binds to tint and mono", result =>
             result.Text.Contains($"very light tint of {accent}", StringComparison.Ordinal) &&
-            result.Text.Contains($"{accent} as the only accent color", StringComparison.Ordinal));
+            !result.Text.Contains("Palette: ", StringComparison.Ordinal) && Inactive(result, "palette", "no scenery to render"));
         Set(draft, "background", "bedroom");
         Set(draft, "palette", "pastel");
         Check("unused scene accent is retained and explained", result =>

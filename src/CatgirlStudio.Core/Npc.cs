@@ -149,17 +149,8 @@ public sealed class Npc
             Updated = Date("updated") ?? DateTimeOffset.Now,
             Accepted = Date("accepted")
         };
-        // an older look (no species, no face fields) reads as a cat-girl with those fields unset
-        var look = engine.DefaultSelection();
-        if (e.TryGetProperty("look", out var l))
-        {
-            var saved = Selection.FromJson(l, engine);
-            look.PrefabId = engine.FindPrefab(saved.PrefabId).Id;
-            foreach (var (k, v) in saved.Values) look.Values[k] = v;
-            foreach (var (k, v) in saved.Lists) look.Lists[k] = v;
-            foreach (var (k, v) in saved.Custom) look.Custom[k] = v;
-        }
-        npc.Look = look;
+        e.TryGetProperty("look", out var look);
+        npc.Look = StudioNpcBridge.For(engine.Catalog).RestoreLook(look);
         if (e.TryGetProperty("images", out var images) && images.ValueKind == JsonValueKind.Array)
             foreach (var i in images.EnumerateArray())
                 if (NpcImage.FromJson(i) is { } img) npc.Images.Add(img);
@@ -175,27 +166,12 @@ public static class Character
     static readonly HashSet<string> Unset = ["notset", "none"];
 
     /// <summary>Writes the identity fields of <paramref name="from"/> over <paramref name="into"/>.</summary>
-    public static void CopyIdentity(Catalog catalog, Selection from, Selection into)
-    {
-        foreach (var v in catalog.IdentityVars)
-        {
-            if (v.Multi)
-            {
-                if (from.Lists.TryGetValue(v.Key, out var list)) into.Lists[v.Key] = [.. list];
-                continue;
-            }
-            if (from.Values.TryGetValue(v.Key, out var value)) into.Values[v.Key] = value;
-            if (from.Custom.TryGetValue(v.Key, out var text)) into.Custom[v.Key] = text;
-            else into.Custom.Remove(v.Key);
-        }
-    }
+    public static void CopyIdentity(Catalog catalog, Selection from, Selection into) =>
+        StudioNpcBridge.For(catalog).CopyIdentity(from, into);
 
     /// <summary>The identity fields that differ between two selections.</summary>
     public static IReadOnlyList<VarDef> IdentityChanges(Catalog catalog, Selection a, Selection b) =>
-        catalog.IdentityVars.Where(v => v.Multi
-            ? !(a.Lists.GetValueOrDefault(v.Key) ?? []).SequenceEqual(b.Lists.GetValueOrDefault(v.Key) ?? [])
-            : a.Values.GetValueOrDefault(v.Key) != b.Values.GetValueOrDefault(v.Key)
-              || (a.Values.GetValueOrDefault(v.Key) == PromptEngine.Custom && a.Custom.GetValueOrDefault(v.Key) != b.Custom.GetValueOrDefault(v.Key))).ToList();
+        StudioNpcBridge.For(catalog).IdentityChanges(a, b).Select(key => catalog.Vars[key]).ToArray();
 
     /// <summary>Who she is in a few words: each identity field the prompt reaches and sets,
     /// as (field label, chosen option).</summary>
@@ -217,48 +193,15 @@ public static class Character
 
     /// <summary>The setup with another pose, as an NPC takes it: the pose's suggestions
     /// (camera, expression, background...) apply, but never to who she is or what she wears.</summary>
-    public static Selection WithPose(PromptEngine engine, Selection look, string prefabId)
-    {
-        var s = look.Clone();
-        var prefab = engine.FindPrefab(prefabId);
-        s.PrefabId = prefab.Id;
-        var identity = engine.Catalog.IdentityVars.Select(v => v.Key).ToHashSet();
-        // the mascot format belongs to the mascot pose; leaving it goes back to the portrait format
-        if (!prefab.Defaults.ContainsKey("format") && s.Values.GetValueOrDefault("format") == "mascot") s.Values["format"] = "portrait";
-        foreach (var (name, value) in prefab.Defaults)
-            if (!identity.Contains(name) && name != OutfitEngine.Var) engine.ApplyDefault(name, value, s);
-        return s;
-    }
+    public static Selection WithPose(PromptEngine engine, Selection look, string prefabId) =>
+        StudioNpcBridge.For(engine.Catalog).WithPose(look, prefabId);
 
     /// <summary>The neutral reference portrait: standing, facing the viewer with a calm face,
     /// on a transparent background, in her usual outfit. <paramref name="camera"/> is the framing.</summary>
-    public static Selection Portrait(PromptEngine engine, Selection look, string camera)
-    {
-        var standing = engine.Catalog.Prefabs.FirstOrDefault(p => p.Id == "idle")?.Id ?? engine.Catalog.Prefabs[0].Id;
-        var s = WithPose(engine, look, standing);
-        void Set(string name, string id)
-        {
-            if (engine.Catalog.Vars.TryGetValue(name, out var def) && def.Find(id) is not null) s.Values[name] = id;
-        }
-        Set("idlePose", "neutral");
-        Set("expression", "neutral");
-        Set("gaze", "viewer");
-        Set("background", "transparent");
-        Set("format", "portrait");
-        Set("camera", camera);
-        return s;
-    }
+    public static Selection Portrait(PromptEngine engine, Selection look, string camera) =>
+        StudioNpcBridge.For(engine.Catalog).Portrait(look, camera);
 
     /// <summary>The setup with one value changed: an expression, or a ready outfit.</summary>
-    public static Selection With(Selection s, string axis, string id)
-    {
-        var next = s.Clone();
-        if (axis == OutfitEngine.Var)
-        {
-            next.Values["outfit.mode"] = "ready";
-            next.Values["outfit.full"] = id;
-        }
-        else next.Values[axis] = id;
-        return next;
-    }
+    public static Selection With(PromptEngine engine, Selection selection, string axis, string id) =>
+        StudioNpcBridge.For(engine.Catalog).WithValue(selection, axis, id);
 }

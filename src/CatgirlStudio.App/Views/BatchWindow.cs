@@ -191,7 +191,7 @@ internal sealed class BatchWindow : Window
         tilesScroll = new ScrollViewer { Content = tiles, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var emptyTitle = Ui.Text("A fila está vazia", "H2", new Thickness(0, 14, 0, 6));
         emptyTitle.HorizontalAlignment = HorizontalAlignment.Center;
-        var emptyText = Ui.Text("Escolha à esquerda o que muda entre as imagens e clique em Adicionar. Aqui aparece cada variação, com o custo, antes de você gerar.", "Small");
+        var emptyText = Ui.Text("Escolha à esquerda o que muda entre as imagens e clique em Adicionar. Aqui aparece cada variação antes de você gerar.", "Small");
         emptyText.TextAlignment = TextAlignment.Center;
         emptyState = new StackPanel
         {
@@ -226,7 +226,7 @@ internal sealed class BatchWindow : Window
         progress.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { progressDone, progressFailed } };
         progress.SizeChanged += (_, _) => RenderFooter();
         stop = Ui.IconTextButton(Ui.IconStop, "Parar", click: (_, _) => { queue.Stop(); Say("Parei a fila. As que já estavam gerando terminam; o resto ficou aguardando."); });
-        stop.ToolTip = "As que estão na fila voltam a aguardar; as que já estão gerando terminam (a OpenAI cobra por elas de qualquer jeito).";
+        stop.ToolTip = "As imagens que estão na fila voltam a aguardar. As que já estão gerando terminam.";
         stop.Margin = new Thickness(0, 0, 10, 0);
         run = Ui.IconTextButton(Ui.IconPlay, "Gerar lote", primary: true, (_, _) => runAction?.Invoke());
         run.Margin = new Thickness(0);
@@ -541,6 +541,7 @@ internal sealed class BatchWindow : Window
 
     void Retry(BatchJob job)
     {
+        if (studio.JobIssue(job, retry: true) is { } issue) { Say(issue); return; }
         queue.Retry(job, studio.Model, studio.Quality);
         Select(job);
     }
@@ -566,12 +567,9 @@ internal sealed class BatchWindow : Window
         detailTitle.Text = $"{j.Number}.  {j.Label}";
         detailState.Text = BatchTile.StateText(j);
         detailState.Foreground = BatchTile.StateBrush(j);
-        var cost = j.State == JobState.Done
-            ? Pricing.Money(j.Cost, studio.Fake)
-            : "~" + Pricing.Money(j.Estimate(j.Quality ?? studio.Quality), studio.Fake) + (j.IsEdit ? " + entrada" : "");
-        detailMeta.Text = $"{j.Kind}  ·  {wb.Engine.FindPrefab(j.Selection.PrefabId).Name}  ·  {j.Size.Replace('x', '×')}  ·  {cost}";
-        detailError.Text = j.Error ?? "";
-        detailError.Visibility = j.Error is null ? Visibility.Collapsed : Visibility.Visible;
+        detailMeta.Text = $"{j.Kind}  ·  {wb.Engine.FindPrefab(j.Selection.PrefabId).Name}  ·  {j.Size.Replace('x', '×')}" + studio.JobCostSuffix(j);
+        detailError.Text = j.Error ?? j.UpscaleWarning ?? "";
+        detailError.Visibility = detailError.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // an edit request opens with the same "keep everything else" lines; what it changes comes first here
         var shown = j.IsEdit ? string.Join("\n", j.Prompt.Split('\n').Where(l => l.StartsWith("- "))) : j.Prompt;
         detailPromptLabel.Text = j.IsEdit ? "O ajuste muda só isto (o pedido inteiro está na dica)" : "Prompt" + (j.HandEdited ? "  ·  editado à mão" : "");
@@ -593,7 +591,8 @@ internal sealed class BatchWindow : Window
                 Offer(Ui.IconFolder, "Mostrar na pasta", () => Process.Start("explorer.exe", $"/select,\"{j.Image!.Path}\""));
                 break;
             case JobState.Failed:
-                Offer(Ui.IconRetry, "Tentar de novo", () => Retry(j), primary: true);
+                Offer(Ui.IconRetry, "Tentar de novo" + (studio.JobIssue(j, retry: true) is null ? studio.EstimateSuffix([j]) : ""),
+                    () => Retry(j), primary: true);
                 Offer(Ui.IconClose, "Tirar da fila", () => queue.Remove(j));
                 break;
             case JobState.Waiting or JobState.Queued:
@@ -609,10 +608,8 @@ internal sealed class BatchWindow : Window
         int total = jobs.Count, waiting = queue.Count(JobState.Waiting), queued = queue.Count(JobState.Queued),
             running = queue.Count(JobState.Running), done = queue.Count(JobState.Done), failed = queue.Count(JobState.Failed);
         var fake = studio.Fake;
-        var quality = studio.Quality;
-        var modelName = Pricing.Models.GetValueOrDefault(studio.Model, studio.Model);
-        var settings = $"{modelName} · {quality}";
-        var spent = queue.Spent > 0 ? $"  ·  gasto {Pricing.Money(queue.Spent, fake)}" : "";
+        var settings = studio.SettingsSummary;
+        var spent = !studio.IsLocal && queue.Spent > 0 ? $"  ·  gasto {Pricing.Money(queue.Spent, fake)}" : "";
 
         if (total == 0)
         {
@@ -630,7 +627,7 @@ internal sealed class BatchWindow : Window
             sumInfo.Text = settings;
         }
         sumTitle.ToolTip = sumTitle.Text;
-        sumInfo.ToolTip = $"{modelName}, qualidade {quality}, {BatchQueue.Parallel} imagens por vez.\nO modelo e a qualidade vêm do painel Gerar pela API, na janela principal.";
+        sumInfo.ToolTip = $"{settings} · Até {BatchQueue.Parallel} imagens por vez.\nAltere o provedor no painel Geração de imagens da janela principal.";
 
         var started = done + failed + running;
         progress.Visibility = started > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -641,16 +638,16 @@ internal sealed class BatchWindow : Window
         var toSend = jobs.Where(j => j.State == JobState.Waiting).ToList();
         if (toSend.Count > 0)
         {
-            var estimate = toSend.Sum(j => j.Estimate(quality));
-            var extra = toSend.Any(j => j.IsEdit) ? " + entrada" : "";
-            var cost = "~" + Pricing.Money(estimate, fake) + extra;
-            Ui.SetText(run, (toSend.Count == 1 ? "Gerar 1 imagem" : $"Gerar {toSend.Count} imagens") + "  ·  " + cost);
-            run.IsEnabled = studio.HasKey;
-            run.ToolTip = studio.HasKey ? $"Manda {toSend.Count} pedido(s) para a OpenAI, {BatchQueue.Parallel} por vez. Custo estimado: {cost}." : "Sem a chave da OpenAI não dá para gerar.";
+            var cost = studio.EstimateSuffix(toSend);
+            var issue = toSend.Select(j => studio.JobIssue(j)).FirstOrDefault(reason => reason is not null);
+            Ui.SetText(run, (toSend.Count == 1 ? "Gerar 1 imagem" : $"Gerar {toSend.Count} imagens") + cost);
+            run.IsEnabled = issue is null;
+            run.ToolTip = issue ?? $"Envia {toSend.Count} pedido(s) para {settings}.";
+            ToolTipService.SetShowOnDisabled(run, true);
             runAction = () =>
             {
-                if (!fake && toSend.Count >= 5 && MessageBox.Show(this,
-                        $"Gerar {toSend.Count} imagens agora?\n\nCusto estimado: {cost}, em {modelName} com qualidade {quality}.",
+                if (!fake && !studio.IsLocal && toSend.Count >= 5 && MessageBox.Show(this,
+                        $"Gerar {toSend.Count} imagens com {settings}?\n\nCusto estimado{cost}.",
                         "Gerar lote", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 queue.Start(studio.Model, studio.Quality);
                 Say("");
@@ -658,11 +655,14 @@ internal sealed class BatchWindow : Window
         }
         else if (failed > 0)
         {
-            var estimate = jobs.Where(j => j.State == JobState.Failed).Sum(j => j.Estimate(quality));
-            Ui.SetText(run, $"Tentar de novo ({failed})  ·  ~" + Pricing.Money(estimate, fake));
-            run.IsEnabled = studio.HasKey;
-            run.ToolTip = (failed == 1 ? "Manda de novo só a que falhou" : $"Manda de novo só as {failed} que falharam") + "; as prontas ficam como estão.";
-            runAction = () => queue.RetryFailed(studio.Model, studio.Quality);
+            var retryable = jobs.Where(j => j.State == JobState.Failed && studio.JobIssue(j, retry: true) is null).ToHashSet();
+            var cost = studio.EstimateSuffix(retryable);
+            Ui.SetText(run, retryable.Count > 0 ? $"Tentar de novo ({retryable.Count})" + cost : "Tentar de novo");
+            run.IsEnabled = retryable.Count > 0;
+            run.ToolTip = retryable.Count > 0 ? "Repete as falhas compatíveis com o provedor selecionado."
+                : studio.JobIssue(jobs.First(j => j.State == JobState.Failed), retry: true);
+            ToolTipService.SetShowOnDisabled(run, true);
+            runAction = () => queue.RetryFailed(studio.Model, studio.Quality, retryable.Contains);
         }
         else
         {

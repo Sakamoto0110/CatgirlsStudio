@@ -56,7 +56,7 @@ internal static class Png
     {
         using var ms = new MemoryStream(data);
         var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
-        var scale = Math.Min((double)max / frame.PixelWidth, (double)max / frame.PixelHeight);
+        var scale = Math.Min(1, Math.Min((double)max / frame.PixelWidth, (double)max / frame.PixelHeight));
         return Encode(new TransformedBitmap(frame, new ScaleTransform(scale, scale)));
     }
 

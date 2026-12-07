@@ -31,46 +31,43 @@ internal static class Variants
     public static readonly string[] NpcKit = ["sweet", "happy", "surprised", "pout", "teary", "shy", "determined"];
 
     /// <summary>The values the axis offers for the fields on screen (style outfits only with their style).</summary>
-    public static IReadOnlyList<VariantOption> Options(Workbench wb, string axis) => axis switch
-    {
-        Expression or Background => wb.Catalog.Vars[axis].Options.Select(o => new VariantOption(o.Id, o.Pt, o.Field("group"))).ToList(),
-        Pose => wb.Catalog.Prefabs.Select(p => new VariantOption(p.Id, p.Name, p.Category)).ToList(),
-        Outfit => wb.Outfit.Offered("full", wb.Sel)
-            .Select(p => new VariantOption(p.Id, p.Pt, p.Theme is not null ? "Do estilo" : p.Group ?? "Do dia a dia")).ToList(),
-        _ => []
-    };
+    public static IReadOnlyList<VariantOption> Options(Workbench wb, string axis) =>
+        StudioNpcBridge.For(wb.Catalog).Options(wb.Sel, axis, npc: false)
+            .Select(id => Label(wb, axis, id)).ToArray();
 
-    /// <summary>The value on screen now, or null.</summary>
-    public static string? CurrentId(Workbench wb, string axis) => axis switch
+    internal static VariantOption Label(Workbench wb, string axis, string id)
     {
-        Pose => wb.Sel.PrefabId,
-        Outfit => wb.Outfit.Mode(wb.Sel).Id == "ready" ? wb.Outfit.PieceIn("full", wb.Sel).Id : null,
-        Expression or Background => wb.Sel.Values.GetValueOrDefault(axis),
-        _ => null
-    };
-
-    /// <summary>Why the axis cannot vary the setup on screen right now, or null when it can.</summary>
-    public static string? Unavailable(Workbench wb, string axis, bool editing) => axis switch
-    {
-        Repeat when editing => "Repetir faz imagens novas com o mesmo prompt. Para isso, escolha “Imagens novas” acima.",
-        Expression or Background when !wb.Result.Used.Contains(axis) => "A pose atual não usa este campo no prompt, então as imagens sairiam iguais.",
-        Outfit when !wb.Result.Used.Contains(OutfitEngine.Var) => "A pose atual não descreve a roupa no prompt.",
-        _ => null
-    };
-
-    /// <summary>The fields on screen with this one value changed.</summary>
-    public static Selection Apply(Workbench wb, string axis, string id)
-    {
-        if (axis == Pose) return wb.WithPose(id);
-        var s = wb.Sel.Clone();
+        if (axis == Pose)
+        {
+            var prefab = wb.Catalog.Prefabs.First(p => p.Id == id);
+            return new VariantOption(id, prefab.Name, prefab.Category);
+        }
         if (axis == Outfit)
         {
-            s.Values["outfit.mode"] = "ready";
-            s.Values["outfit.full"] = id;
+            var piece = wb.Outfit.Slots["full"].Find(id)!;
+            return new VariantOption(id, piece.Pt, piece.Theme is not null ? "Do estilo" : piece.Group ?? "Do dia a dia");
         }
-        else s.Values[axis] = id;
-        return s;
+        var option = wb.Catalog.Vars[axis].Find(id)!;
+        return new VariantOption(id, option.Pt, option.Field("group"));
     }
+
+    /// <summary>The value on screen now, or null.</summary>
+    public static string? CurrentId(Workbench wb, string axis) =>
+        StudioNpcBridge.For(wb.Catalog).Current(wb.Sel, axis, npc: false);
+
+    /// <summary>Why the axis cannot vary the setup on screen right now, or null when it can.</summary>
+    public static string? Unavailable(Workbench wb, string axis, bool editing) =>
+        StudioNpcBridge.For(wb.Catalog).Unavailable(axis, editing, wb.Result.Used) switch
+        {
+            "repeatEdit" => "Repetir faz imagens novas com o mesmo prompt. Para isso, escolha “Imagens novas” acima.",
+            "unreachedField" => "A pose atual não usa este campo no prompt, então as imagens sairiam iguais.",
+            "unreachedOutfit" => "A pose atual não descreve a roupa no prompt.",
+            null => null,
+            var reason => throw new InvalidOperationException($"Unknown Studio variant availability: {reason}.")
+        };
+
+    /// <summary>The fields on screen with this one value changed.</summary>
+    public static Selection Apply(Workbench wb, string axis, string id) => wb.ApplyVariant(axis, id);
 
     /// <summary>A job per picked value, in the axis's order. With a source image they are edits of
     /// it; a value the image already has is left out.</summary>
@@ -78,18 +75,19 @@ internal static class Variants
     {
         var name = NameOf(axis);
         var from = source is null ? null : SourceSelection(wb, source);
-        var wanted = picked.ToHashSet();
         var jobs = new List<BatchJob>();
         var skipped = 0;
-        foreach (var opt in Options(wb, axis).Where(o => wanted.Contains(o.Id)))
+        var steps = StudioNpcBridge.For(wb.Catalog).Plan(wb.Sel, axis, picked, npc: false, editing: from is not null, locks: wb.Locks);
+        foreach (var step in steps)
         {
-            var sel = Apply(wb, axis, opt.Id);
-            if (from is null)
+            var opt = Label(wb, axis, step.Id);
+            var sel = step.Selection;
+            if (step.Method == NpcImage.New)
             {
                 jobs.Add(new BatchJob { Axis = axis, Kind = name, Label = opt.Label, Selection = sel, Prompt = wb.Engine.Build(sel).Text });
                 continue;
             }
-            var request = wb.Engine.EditRequest(from, sel);
+            var request = wb.Engine.EditRequest(from!, sel);
             if (request.Text.Length == 0) { skipped++; continue; }
             jobs.Add(new BatchJob { Axis = axis, Kind = name + " · ajuste", Label = opt.Label, Selection = sel, Prompt = request.Text, Source = source });
         }
@@ -128,7 +126,7 @@ internal static class Variants
     {
         if (img.Selection is not JsonNode node) return null;
         using var doc = JsonDocument.Parse(node.ToJsonString());
-        return wb.Resolve(Selection.FromJson(doc.RootElement, wb.Engine));
+        return StudioNpcBridge.For(wb.Catalog).SourceSelection(wb.Sel, doc.RootElement);
     }
 
     /// <summary>What already changed on screen since the image, which every edit carries along.</summary>

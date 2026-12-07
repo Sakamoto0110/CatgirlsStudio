@@ -40,15 +40,19 @@ public sealed partial class PromptEngine
     public const string SpeciesVar = "species";
 
     public Catalog Catalog { get; }
+    public IStudioGraphTransport StudioGraph { get; }
+    public StudioSelectionBridge SelectionRules { get; }
     /// <summary>Supplies placeholders that are not catalog variables ({{outfit}}).</summary>
     public IPromptProvider? Provider { get; }
     /// <summary>Top-level slots: "pose" plus the variables written directly in the blocks.</summary>
     public IReadOnlyList<string> Slots { get; }
 
-    public PromptEngine(Catalog catalog, IPromptProvider? provider = null)
+    public PromptEngine(Catalog catalog, IPromptProvider? provider, IStudioGraphTransport studioGraph)
     {
         Catalog = catalog;
         Provider = provider;
+        StudioGraph = studioGraph;
+        SelectionRules = new(studioGraph, (provider as OutfitEngine)?.GraphModel);
         var names = new List<string>();
         foreach (var text in catalog.Blocks.Values)
             foreach (Match m in Placeholder().Matches(text))
@@ -63,53 +67,23 @@ public sealed partial class PromptEngine
 
     OrderedDictionary<string, VarDef> Vars => Catalog.Vars;
 
-    public Prefab FindPrefab(string? id) => Catalog.Prefabs.FirstOrDefault(p => p.Id == id) ?? Catalog.Prefabs[0];
+    public Prefab FindPrefab(string? id)
+    {
+        var resolved = SelectionRules.ResolvePrefab(id);
+        return Catalog.Prefabs.First(p => p.Id == resolved);
+    }
 
     public bool IsMulti(string name) => Vars.TryGetValue(name, out var d) && d.Multi;
 
-    public Selection DefaultSelection(string? prefabId = null)
-    {
-        var s = new Selection { PrefabId = prefabId ?? Catalog.Prefabs[0].Id };
-        foreach (var (name, def) in Vars)
-        {
-            if (def.SceneOnly) continue;
-            if (def.Multi) s.Lists[name] = [.. def.DefaultMany];
-            else if (def.Default is not null) s.Values[name] = def.Default;
-        }
-        Provider?.AddDefaults(s);
-        return s;
-    }
+    public Selection DefaultSelection(string? prefabId = null) => SelectionRules.Defaults(prefabId);
 
     /// <summary>Puts a raw value (an id, "__custom", or a list of ids) into the selection in the
     /// shape its variable keeps. Returns false (and changes nothing) when it is not valid there.
     /// A multi-choice variable turns an old single id, or "none", into a list.</summary>
-    public bool Normalize(string name, object? raw, Selection into)
-    {
-        if (!Vars.TryGetValue(name, out var def)) return Provider?.Normalize(name, raw, into) == true;
-        if (def.Multi)
-        {
-            var list = raw switch { string one => [one], IEnumerable<string> many => many.ToList(), _ => (List<string>?)null };
-            if (list is null) return false;
-            into.Lists[name] = list.Where(id => def.Find(id) is not null).Distinct().ToList();
-            return true;
-        }
-        if (raw is string hex && def.IsColor && ColorWords.IsHex(hex))
-        {
-            into.Values[name] = ColorWords.Canonical(hex); // a color picked by hand
-            return true;
-        }
-        if (raw is not string value || (value == Custom ? def.SceneOnly : def.Find(value) is null)) return false;
-        into.Values[name] = value;
-        return true;
-    }
+    public bool Normalize(string name, object? raw, Selection into) => SelectionRules.Normalize(name, raw, into);
 
     /// <summary>Applies a prefab default (a JSON string or array) to the selection.</summary>
-    public bool ApplyDefault(string name, JsonElement value, Selection into) => Normalize(name, value.ValueKind switch
-    {
-        JsonValueKind.String => value.GetString(),
-        JsonValueKind.Array => value.EnumerateArray().Select(e => e.GetString() ?? "").ToList(),
-        _ => null
-    }, into);
+    public bool ApplyDefault(string name, JsonElement value, Selection into) => SelectionRules.ApplyDefault(name, value, into);
 
     public string OptionText(string name, Selection s)
     {

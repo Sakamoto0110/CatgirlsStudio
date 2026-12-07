@@ -1,10 +1,13 @@
-"""Extract the reviewed general checkpoint only. Run from the Studio worktree."""
+"""Extract the reviewed general checkpoint only. Run from a Studio checkout inside the workspace."""
 import hashlib
 import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-workspace = root.parents[2]
+# the nearest folder above the checkout that holds the shared SDKs, at any checkout depth
+workspace = next((p for p in root.parents if (p / "SDKs/CatgirlGraphEngine").is_dir()), None)
+if workspace is None:
+    raise FileNotFoundError("SDKs/CatgirlGraphEngine was not found above " + str(root))
 source = workspace / ".local/Pilot/v4/Judge/accepted.jsonl"
 data = source.read_bytes()
 sha = hashlib.sha256(data).hexdigest()

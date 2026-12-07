@@ -2,8 +2,10 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <GraphEngineSdkRoot Condition="'$(GraphEngineSdkRoot)' == ''">$(MSBuildThisFileDirectory)..\..\..\..\..\SDKs\CatgirlGraphEngine</GraphEngineSdkRoot>
     <GraphEngineSdkVersion Condition="'$(GraphEngineSdkVersion)' == ''">0.1.0.2</GraphEngineSdkVersion>
+    <!-- the nearest workspace above this checkout that holds the SDK, at any checkout depth -->
+    <_GraphEngineWorkspace Condition="'$(GraphEngineSdkRoot)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'SDKs\CatgirlGraphEngine\$(GraphEngineSdkVersion)\manifest.json'))</_GraphEngineWorkspace>
+    <GraphEngineSdkRoot Condition="'$(GraphEngineSdkRoot)' == '' And '$(_GraphEngineWorkspace)' != ''">$(_GraphEngineWorkspace)\SDKs\CatgirlGraphEngine</GraphEngineSdkRoot>
     <GraphEnginePackagePath Condition="'$(GraphEnginePackagePath)' == ''">$(GraphEngineSdkRoot)\$(GraphEngineSdkVersion)</GraphEnginePackagePath>
     <_Sdk>$(GraphEnginePackagePath)</_Sdk>
     <_Dataset>$(GraphEngineSdkRoot)\catalogs\2.5.2</_Dataset>
@@ -23,6 +25,8 @@
              ExcludeFromSingleFile="true" />
   </ItemGroup>
   <Target Name="RequireGraphEngineSdk" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(GraphEngineSdkRoot)' == ''"
+           Text="CatgirlGraphEngine SDK $(GraphEngineSdkVersion) was not found in SDKs\CatgirlGraphEngine above '$(MSBuildThisFileDirectory)'. Pass -p:GraphEngineSdkRoot=&lt;directory containing $(GraphEngineSdkVersion) and catalogs&gt;." />
     <Error Condition="!Exists('$(_Sdk)\manifest.json') Or !Exists('$(_Sdk)\bin\CatgirlGraphEngine.dll')"
            Text="CatgirlGraphEngine SDK $(GraphEngineSdkVersion) was not found at '$(GraphEnginePackagePath)'." />
     <Error Condition="'$(GraphEngineSdkVersion)' == '0.1.0.1' And !Exists('$(_Sdk)\share\doc\CatgirlGraphEngine\weighted-selection.md')"

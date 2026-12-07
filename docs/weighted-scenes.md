@@ -62,11 +62,15 @@ exports, favorites and image sidecars already carry the scene document.
 
 ## Offline replay
 
-Run from the Studio `expansion25` worktree on Windows x64. The default build
-uses the workspace SDK 0.1.0.2, ABI 1, and catalog 2.5.2.
+Run from a Studio checkout inside the workspace on Windows x64. The default
+build uses the workspace SDK 0.1.0.2, ABI 1, and catalog 2.5.2.
 
 ```powershell
-$workspace = (Resolve-Path '../../..').Path
+$workspace = (Get-Location).Path
+while ($workspace -and -not (Test-Path (Join-Path $workspace 'SDKs/CatgirlGraphEngine'))) {
+  $workspace = Split-Path $workspace -Parent
+}
+if (-not $workspace) { throw 'Run from a Studio checkout inside the workspace.' }
 $pilot = Join-Path $workspace 'Evidence/GraphEngine/Calibration/NativePilot/native-pilot.json'
 $output = Join-Path (Get-Location) '.local/weighted-replay'
 New-Item -ItemType Directory -Path $output -Force | Out-Null

@@ -85,6 +85,7 @@ public partial class App : Application
         var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]), catgirlEngine.Studio);
         StudioNpcBridge.Configure(catalog, catgirlEngine.Studio, outfit.GraphModel);
         var engine = new PromptEngine(catalog, outfit, catgirlEngine.Studio);
+        LocalWorkflow.Configure(engine);
         var shared = SceneCatalog.Load(files["scene25.json"], catalog, engine.SelectionRules);
         var reference = catgirlEngine.Identity.CatalogRef;
         var composer = new SceneComposer(new SceneSelections(engine, catgirlEngine.Studio), shared, reference, catgirlEngine.Studio);

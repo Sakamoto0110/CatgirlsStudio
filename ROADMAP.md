@@ -55,6 +55,16 @@ Implemented and validated offline in the expansion 2.5 worktree.
   upscale linked to its original across both current and earlier layouts.
   See the [tasks](TODO.md#local-seed-and-model-folders).
 
+### Local prompt adapters
+
+- Adapt automatic prompts to each local checkpoint family: tags for Pony,
+  Illustrious and NoobAI, prose for SDXL, SD 1.5 and Realistic Vision. Keep
+  every choice, move negations to the negative prompt and never let a ratio
+  reach ComfyUI as a weight. See [local generation](docs/local-generation.md#prompt-adapters).
+- Tune per-option tags in `data/prompt-tags.json` against real generations.
+- Evaluate Bria FIBO, which takes a structured JSON prompt, once it is
+  installed. See the [tasks](TODO.md#local-prompt-adapters).
+
 ### Desktop interface follow-ups
 
 Planned from the 2026-12-02 interface review. The local branch

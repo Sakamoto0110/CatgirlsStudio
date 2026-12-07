@@ -35,6 +35,7 @@ internal static class StudioWorkflowSelfTest
         {
             await Gallery(report, engine, explicitStore, api, Check);
             await SeedControls(report, engine, api, Check);
+            LocalAdapters(report, engine, Check);
             await Toolbar(report, new MainWindow(new Workbench(engine, transient: true, dice: dice), api, explicitStore, composer, weighted), Check);
         }
         catch (Exception failure) { error = failure.ToString(); }
@@ -344,6 +345,124 @@ internal static class StudioWorkflowSelfTest
         check(flare.Folder == Path.Combine(store.Folder, "Flare") && flareReopened.Folder == Path.Combine(flare.Folder, "upscaled") &&
             Complete(flareReopened) && ImageStore.InputOf(flareReopened).Path == flare.Path,
             "Flare originals and derivatives use the Flare model folder and reopen with the original linked");
+    }
+
+    // Every model adapter keeps each choice: a word of the selection's fields reaches the positive or
+    // the negative conditioning, except the cloud-only instructions, the dimensions and the scaffolding.
+    static void LocalAdapters(string report, PromptEngine engine, Action<bool, string> check)
+    {
+        var samples = new JsonObject();
+        LocalWorkflow.Configure(engine);
+        var selection = engine.DefaultSelection();
+        foreach (var (name, value) in new[] { ("format", "fhd"), ("eyeShape", "droopy"), ("vibe", "cozy"), ("faceMark", "freckles"), ("height", "petite") })
+            check(engine.Normalize(name, value, selection), $"adapter fixture accepts {name} {value}");
+        var prompt = engine.Build(selection).Text;
+        check(prompt.Contains("(16:9)") && prompt.Contains("(tareme)") && prompt.Contains("not sensual"),
+            "the adapter fixture holds a ratio, a parenthesized term and a negation");
+        var fields = engine.Fields(selection);
+        string Sources(IEnumerable<PromptField> list) => string.Join(" ", list.Select(f => f.Text));
+        check(fields.Count > 8 && fields.Any(f => f.Key == "character" && f.Parts.Any(p => p.Key == "hairColor" && p.OptionId is not null)) &&
+            fields.Any(f => f.Key == "outfitSentence" && f.Parts.Any(p => p.Parts.Count > 0)),
+            "the prompt engine exposes its fields with the parts of each block and the chosen options");
+        var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "the", "and", "with", "her", "she", "wears", "are", "has", "its", "for", "from", "into", "this", "that",
+            "not", "never", "without", "avoid", "but", "look", "mood", "create", "camera",
+            // the cloud-only instruction in the rules field
+            "completely", "new", "original", "image", "reuse", "copy", "any", "previous"
+        };
+        HashSet<string> Words(string text) => System.Text.RegularExpressions.Regex.Matches(text, "[A-Za-z]{3,}")
+            .Select(m => m.Value.ToLowerInvariant()).Where(w => !ignored.Contains(w)).ToHashSet();
+        var wanted = Words(System.Text.RegularExpressions.Regex.Replace(Sources(fields), @"\d{3,4}x\d{3,4}", ""));
+
+        foreach (var family in new[] { "pony", "noobai", "illustrious", "sdxl", "sd15", "realvis" })
+        {
+            using var profile = JsonDocument.Parse($$$"""
+                {"key":"{{{family}}}","file":"fixture.safetensors","vae":null,"clip_skip":null,"sha256":"fixture",
+                 "settings":{"width":1024,"height":1024,"steps":20,"cfg":7,"sampler":"euler","scheduler":"normal"}}
+                """);
+            var request = Generation.New(selection.Clone(), prompt, "local:" + family, "medium");
+            var graph = LocalWorkflow.Build(profile.RootElement, request, null, 1, out var receipt);
+            var texts = graph.Select(node => node.Value!).Where(node => node["class_type"]!.GetValue<string>() == "CLIPTextEncode")
+                .Select(node => node["inputs"]!["text"]!.GetValue<string>()).ToList();
+            var chunks = receipt["positiveChunks"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+            var negative = receipt["negative"]!.GetValue<string>();
+            var tags = family is "pony" or "noobai" or "illustrious";
+            check(!texts.Any(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"(?<!\\)\((?:[^()\\]|\\.)*:(?:[^()\\]|\\.)*(?<!\\)\)")),
+                $"{family}: no parenthesized text reaches ComfyUI as a weight");
+            var missing = wanted.Except(Words(string.Join(" ", chunks) + " " + negative)).ToList();
+            check(missing.Count == 0, $"{family}: every word of the selection reaches the conditioning" +
+                (missing.Count > 0 ? " (missing " + string.Join(", ", missing.Take(10)) + ")" : ""));
+            var concats = graph.Count(node => node.Value!["class_type"]!.GetValue<string>() == "ConditioningConcat");
+            var positive = graph["7"]!["inputs"]!["positive"]!.AsArray()[0]!.GetValue<string>();
+            check(chunks.Count >= 3 && concats == chunks.Count - 1 && positive == (concats == 0 ? "3" : $"3{concats}"),
+                $"{family}: {chunks.Count} chunks are encoded separately and joined in order");
+            check(chunks.All(c => LocalPromptAdapters.Tokens(c) <= LocalPromptAdapters.WindowTokens || !c.Contains(", ")),
+                $"{family}: every chunk fits one CLIP window (largest {chunks.Max(LocalPromptAdapters.Tokens)} estimated tokens)");
+            var joined = string.Join(" ", chunks);
+            check(!System.Text.RegularExpressions.Regex.IsMatch(joined, @"\bthe camera\b") && joined.Contains("viewed from slightly above") &&
+                (tags ? joined.Contains(", tareme") : joined.Contains(@"\(tareme\)")),
+                $"{family}: the viewpoint is not a camera and the aside is {(tags ? "a tag" : "escaped")}");
+            check(negative.Contains("sensual") && negative.Contains("watermark") && !string.Join(" ", chunks).Contains("not sensual"),
+                $"{family}: negated phrases move to the negative conditioning");
+            check(tags == chunks[0].Contains("1girl") &&
+                (family != "pony" || chunks[0].StartsWith("score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up")) &&
+                (family != "noobai" || chunks[0].Contains("absurdres")) && (tags || !chunks[0].Contains("masterpiece")),
+                $"{family}: the first chunk carries the {(tags ? "quality and subject tags" : "subject in prose")}");
+            check(receipt["prompt"]?["adapter"]?.GetValue<string>() == (tags ? "tags" : "prose") &&
+                receipt["prompt"]!["fields"]!.AsArray().Count > 10, $"{family}: the sidecar records what each field became");
+            samples[family] = new JsonObject
+            {
+                ["chunks"] = receipt["positiveChunks"]!.DeepClone(), ["negative"] = negative, ["trace"] = receipt["prompt"]!.DeepClone()
+            };
+        }
+        samples["source"] = prompt;
+        File.WriteAllText(Evidence(report, "prompt-adapters.json"), samples.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+
+        // Sixty selections rolled by the engine's own rules, through every family. The windows are
+        // written out so the real CLIP tokenizer can count them (prompt-adapter-windows.txt).
+        var random = new Random(20261207);
+        var windows = new List<string>();
+        var failures = new List<string>();
+        var families = new[] { "pony", "noobai", "illustrious", "sdxl", "sd15", "realvis" };
+        for (var roll = 0; roll < 60; roll++)
+        {
+            var rolled = engine.SelectionRules.RollPose(engine.DefaultSelection(), [], random);
+            foreach (var name in engine.Catalog.Vars.Keys)
+                rolled = engine.SelectionRules.Roll(rolled, name, [], random, transient: true,
+                    rollOutfit: (engine.Provider as OutfitEngine)!.Randomize) ?? rolled;
+            var text = engine.Build(rolled).Text;
+            var rolledFields = engine.Fields(rolled);
+            var expected = Words(System.Text.RegularExpressions.Regex.Replace(Sources(rolledFields), @"\d{3,4}x\d{3,4}", ""));
+            foreach (var family in families)
+            {
+                var adapted = LocalPromptAdapters.Adapt(family, new PromptAdapterInput(text, Fields: rolledFields));
+                var lost = expected.Except(Words(string.Join(" ", adapted.Chunks!) + " " + adapted.Negative)).ToList();
+                if (lost.Count > 0) failures.Add($"{roll}/{family} lost {string.Join(", ", lost.Take(6))}");
+                foreach (var chunk in adapted.Chunks!)
+                {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(chunk, @"(?<!\\)\((?:[^()\\]|\\.)*:(?:[^()\\]|\\.)*(?<!\\)\)"))
+                        failures.Add($"{roll}/{family} weight-like text: {chunk}");
+                    if (LocalPromptAdapters.Tokens(chunk) > LocalPromptAdapters.WindowTokens && chunk.Contains(", "))
+                        failures.Add($"{roll}/{family} window of {LocalPromptAdapters.Tokens(chunk)} tokens");
+                    if (System.Text.RegularExpressions.Regex.IsMatch(chunk, @"\bthe camera\b"))
+                        failures.Add($"{roll}/{family} camera as an object: {chunk}");
+                    windows.Add(chunk);
+                }
+            }
+        }
+        File.WriteAllLines(Evidence(report, "prompt-adapter-windows.txt"), windows);
+        File.WriteAllLines(Evidence(report, "prompt-adapter-failures.txt"), failures);
+        check(failures.Count == 0, $"60 rolled selections keep every word, escape every ratio and fit their windows in all families" +
+            (failures.Count > 0 ? $" ({failures.Count} failures, first: {failures[0]})" : ""));
+
+        var manual = LocalPromptAdapters.Adapt("pony", new PromptAdapterInput("x", "a wide (16:9) frame, (red ribbon:1.2)"));
+        check(manual.Positive.Contains(@"\(16:9\)") && manual.Positive.Contains("(red ribbon:1.2)") && manual.Positive.StartsWith("score_9"),
+            "a hand edit keeps real weights and escapes a ratio");
+        var scene = LocalPromptAdapters.Adapt("noobai", new PromptAdapterInput(
+            "Scene\nFormat: Create a horizontal anime illustration, 1920x1080 (16:9).\n\nParticipant 1\nAn adult cat-girl, not sensual.", null, 2));
+        check(scene.Positive.Contains("2girls") && !scene.Positive.Contains("(16:9)") && scene.Negative!.Contains("sensual"),
+            "composed scene text is adapted with pair tags, no ratio weight and moved negations");
     }
 
     static async Task Toolbar(string report, MainWindow window, Action<bool, string> check)

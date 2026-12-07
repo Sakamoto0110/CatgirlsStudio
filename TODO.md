@@ -53,6 +53,24 @@ Parent [roadmap item](ROADMAP.md#local-seed-and-model-folders).
 - [x] Verify seed and gallery workflows with simulated providers and render
   the compact controls offscreen. Publish an isolated Windows x64 Release build.
 
+## Local prompt adapters
+
+Parent [roadmap item](ROADMAP.md#local-prompt-adapters).
+
+- [x] Expose the prompt fields from the prompt engine, with the parts of each
+  block and the chosen options.
+- [x] Add tag and prose adapters for the six local families, configured
+  outside the catalog in `data/prompt-tags.json`.
+- [x] Pack each field group into CLIP windows at phrase boundaries and join
+  them with `ConditioningConcat`. Record the windows and field traces in the
+  sidecar.
+- [x] Verify word coverage, escapes and window sizes offline on a fixture and
+  60 rolled selections. Count the windows with the real CLIP tokenizer.
+- [ ] Generate the same selection and seed with each local checkpoint and
+  compare the results.
+- [ ] Map options to Danbooru tags where their prose reads poorly as tags.
+- [ ] Install Bria FIBO and write a JSON adapter for it.
+
 ## Desktop interface follow-ups
 
 Parent [roadmap item](ROADMAP.md#desktop-interface-follow-ups).

@@ -35,6 +35,7 @@
     <EmbeddedResource Include="..\..\data\outfits.json" LogicalName="CatgirlStudio.outfits.json" />
     <EmbeddedResource Include="..\..\data\scene25.json" LogicalName="CatgirlStudio.scene25.json" />
     <EmbeddedResource Include="..\..\data\weights-v4.json" LogicalName="CatgirlStudio.weights-v4.json" />
+    <EmbeddedResource Include="..\..\data\prompt-tags.json" LogicalName="CatgirlStudio.prompt-tags.json" />
     <!-- window icon, as a WPF resource (pack URI) -->
     <Resource Include="Resources\neko-purple-light.ico" />
   </ItemGroup>

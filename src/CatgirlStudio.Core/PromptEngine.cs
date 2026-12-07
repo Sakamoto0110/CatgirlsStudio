@@ -12,6 +12,15 @@ public sealed record EditRequestResult(IReadOnlyList<EditChange> Changes, string
 public sealed record BuildResult(string Text, IReadOnlySet<string> Used);
 
 /// <summary>
+/// One placeholder of the prompt template with the text it expands to. A block ("character")
+/// or provider ("outfit") also lists the parts it is built from, so a model adapter can write
+/// each choice in its own form without parsing the joined sentence. Label is the template's
+/// literal label before it ("Pose"), or empty. OptionId is the chosen option of a single-choice
+/// catalog variable.
+/// </summary>
+public sealed record PromptField(string Key, string Label, string Text, IReadOnlyList<PromptField> Parts, string? OptionId = null);
+
+/// <summary>
 /// Builds desktop prompts from the catalog and its outfit provider.
 /// </summary>
 public sealed partial class PromptEngine
@@ -188,6 +197,52 @@ public sealed partial class PromptEngine
         var used = new HashSet<string>();
         var text = Tidy(Expand(Catalog.Blocks["prompt"], s, used));
         return new BuildResult(text, used);
+    }
+
+    [GeneratedRegex(@"([A-Za-z][A-Za-z ]*):\s*$")] private static partial Regex TrailingLabel();
+
+    /// <summary>
+    /// The prompt template's placeholders in order, each with the text it expands to and its parts.
+    /// Their texts are the same ones <see cref="Build"/> joins; empty placeholders are left out.
+    /// </summary>
+    public IReadOnlyList<PromptField> Fields(Selection s)
+    {
+        var fields = new List<PromptField>();
+        foreach (var line in Catalog.Blocks["prompt"].Split('\n'))
+        {
+            var at = 0;
+            foreach (Match m in Placeholder().Matches(line))
+            {
+                var label = TrailingLabel().Match(line[at..m.Index]) is { Success: true } l ? l.Groups[1].Value.Trim() : "";
+                at = m.Index + m.Length;
+                if (FieldOf(m.Groups[1].Value, label, s) is { } field) fields.Add(field);
+            }
+        }
+        return fields;
+    }
+
+    PromptField? FieldOf(string name, string label, Selection s, int depth = 0)
+    {
+        var text = Tidy(Expand("{{" + name + "}}", s, null));
+        if (text.Length == 0 || depth > 6) return null;
+        var parts = new List<PromptField>();
+        if (Catalog.Blocks.TryGetValue(name, out var block))
+        {
+            // the block's own placeholders, after the species traits decide which ones it keeps
+            if (block.Contains('[')) block = TraitRx().Replace(block, m => HasTrait(s, m.Groups[1].Value) ? m.Groups[2].Value : m.Groups[3].Value);
+            foreach (Match m in Placeholder().Matches(block))
+                if (FieldOf(m.Groups[1].Value, "", s, depth + 1) is { } part) parts.Add(part);
+        }
+        else if (Provided(name))
+        {
+            foreach (var part in Provider!.Parts(name, s))
+            {
+                var partText = Tidy(Expand(part.Text, s, null));
+                if (partText.Length > 0) parts.Add(new PromptField(part.Key, part.Name, partText, []));
+            }
+        }
+        var option = Vars.TryGetValue(name, out var def) && !def.Multi ? s.Values.GetValueOrDefault(name) ?? def.Default : null;
+        return new PromptField(name, label, text, parts, option);
     }
 
     string SlotText(string slot, Selection s) => slot == "pose"

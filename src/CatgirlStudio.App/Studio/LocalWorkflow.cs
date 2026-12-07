@@ -8,60 +8,10 @@ namespace CatgirlStudio.App.Studio;
 /// <summary>Build an API-format graph using only nodes bundled with ComfyUI.</summary>
 internal static class LocalWorkflow
 {
-    internal static AdaptedPrompt Encode(string key, PromptAdapterInput input)
-    {
-        var prompt = input.EffectiveText;
-        var count = input.ParticipantCount;
-        var prefix = key switch
-        {
-            "pony" => "score_9, score_8_up, score_7_up, rating_safe, ",
-            "illustrious" => "masterpiece, best quality, ",
-            "noobai" => "masterpiece, best quality, newest, highres, ",
-            _ => ""
-        };
-        var negative = key switch
-        {
-            "pony" => "score_6, score_5, score_4, worst quality, low quality, blurry, watermark",
-            "illustrious" => "lowres, worst quality, bad anatomy, jpeg artifacts, signature, watermark",
-            "noobai" => "worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands",
-            "realvis" => "deformed pupils, blurry, low quality, watermark, duplicate, jpeg artifacts",
-            _ => "blurry, low quality, deformed, watermark"
-        };
-        negative = "nsfw, nude, naked, topless, undressing, exposed breasts, nipples, underwear, lingerie, explicit, child, " +
-            "multiple views, character sheet, collage, comic panels, duplicate, " + negative;
-        if (input.ManualText is not null) return new(prefix + prompt, negative);
+    /// <summary>The prompt engine whose fields feed the model adapters; set once at startup.</summary>
+    internal static PromptEngine? Engine { get; private set; }
 
-        // CLIP can amplify a forbidden object when a prose instruction names it.
-        // Keep the Studio original in the sidecar, with the actual conditioning alongside it.
-        if (count == 1)
-        {
-            prefix += "1girl, solo, adult woman, fully clothed, ";
-            negative += ", multiple girls, group, twins";
-            if (prompt.Contains("cat-girl", StringComparison.OrdinalIgnoreCase)) prefix += "cat ears, cat tail, ";
-        }
-        else if (count == 2) prefix += "2girls, adult women, fully clothed, ";
-        var cues = new List<string>();
-        foreach (var line in prompt.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (line is "Scene" or "Participant 1" or "Participant 2" || line.StartsWith("Frame:") ||
-                line.StartsWith("Format:") || line.StartsWith("Create a completely new") ||
-                line.StartsWith("Keep the image free") || line.StartsWith("Use the attached image")) continue;
-            var cue = Regex.Replace(line, @"^(Camera|Pose|Background|Expression|Style|Palette|Mood|Focus|Action|Lighting|Color):\s*", "");
-            // CLIP can turn a viewpoint into a physical camera in the subject's hands.
-            if (line.StartsWith("Camera:"))
-                cue = Regex.Replace(cue, @"(?i)\bcamera at eye level\b", "eye-level view");
-            cue = Regex.Replace(cue, @"(?i)\b(Modest, non-revealing clothing:|Avoid |(?:with )?no |not sensual|do not |without )[^.]*", "");
-            cue = Regex.Replace(cue, @"(?i)Create a [^.]*\d+x\d+\.", "");
-            cue = Regex.Replace(cue, @"(?i)\b(Draw the hair|Draw the clothing|Give clothing|Include the cat ears)[^.]*\.", "");
-            cue = cue.Replace("An adult cat-girl with ", "").Replace("She wears ", "")
-                .Replace("that clearly comes out from her lower back and curves up in a gentle S shape", "");
-            cue = Regex.Replace(cue, @"[,. ]{2,}", ", ").Trim(' ', ',', '.');
-            if (cue.Length == 0) continue;
-            if (line.StartsWith("Camera:") && count == 1) cues.Insert(0, cue);
-            else cues.Add(cue);
-        }
-        return new(prefix + string.Join(", ", cues), negative);
-    }
+    internal static void Configure(PromptEngine engine) => Engine = engine;
 
     internal static JsonObject Build(JsonElement model, ImageRequest request, string? input, ulong seed, out JsonObject receipt)
     {
@@ -70,8 +20,13 @@ internal static class LocalWorkflow
         var body = request.Body;
         var text = body["prompt"]!.GetValue<string>();
         var count = request.Scene is null ? 1 : SceneDraft.Parse(request.Scene.Document).ActiveCharacterIds.Count;
-        var (positive, negative) = PromptAdapters.Select(PromptImageProvider.ComfyUi, key)(
-            new PromptAdapterInput(text, request.HandEdited ? text : null, count));
+        // A generated, referenced or edited image describes its whole selection field by field; an edit's
+        // "change only..." text means nothing to a diffusion model, which redraws the target from the input.
+        var fields = request.Scene is null && !request.HandEdited ? Engine?.Fields(request.Selection) : null;
+        var adapted = PromptAdapters.Select(PromptImageProvider.ComfyUi, key)(
+            new PromptAdapterInput(text, request.HandEdited ? text : null, count, Fields: fields));
+        var (positive, negative) = (adapted.Positive, adapted.Negative ?? "");
+        var chunks = adapted.Chunks is { Count: > 0 } c ? c : [positive];
         var size = body["size"]!.GetValue<string>().Split('x');
         int w = int.Parse(size[0]), h = int.Parse(size[1]);
         if (w is < 64 or > 4096 || h is < 64 or > 4096) throw new StudioException("Tamanho local inválido.");
@@ -96,7 +51,15 @@ internal static class LocalWorkflow
             Add("8", "VAELoader", new { vae_name = file });
             vae = Link("8");
         }
-        Add("3", "CLIPTextEncode", new { text = positive, clip });
+        // each chunk gets its own CLIP window; ConditioningConcat joins them in order
+        Add("3", "CLIPTextEncode", new { text = chunks[0], clip });
+        var conditioning = Link("3");
+        for (var i = 1; i < chunks.Count; i++)
+        {
+            Add($"2{i}", "CLIPTextEncode", new { text = chunks[i], clip });
+            Add($"3{i}", "ConditioningConcat", new { conditioning_to = conditioning, conditioning_from = Link($"2{i}") });
+            conditioning = Link($"3{i}");
+        }
         Add("4", "CLIPTextEncode", new { text = negative, clip });
         var latent = Link("5");
         if (input is null)
@@ -113,7 +76,7 @@ internal static class LocalWorkflow
         {
             seed, steps = settings.GetProperty("steps"), cfg = settings.GetProperty("cfg"),
             sampler_name = settings.GetProperty("sampler"), scheduler = settings.GetProperty("scheduler"),
-            denoise, model = Link("1"), positive = Link("3"), negative = Link("4"), latent_image = latent
+            denoise, model = Link("1"), positive = conditioning, negative = Link("4"), latent_image = latent
         });
         Add("9", "VAEDecode", new { samples = Link("7"), vae });
         var images = Link("9");
@@ -129,6 +92,8 @@ internal static class LocalWorkflow
             manifestSha256 = model.GetProperty("sha256"), settings, vae = model.GetProperty("vae"),
             clipSkip = model.GetProperty("clip_skip"), resize = width == w && height == h ? "none" : "lanczos"
         })!.AsObject();
+        receipt["positiveChunks"] = new JsonArray(chunks.Select(chunk => (JsonNode)chunk).ToArray());
+        if (adapted.Trace is { } trace) receipt["prompt"] = trace;
         return graph;
     }
 }

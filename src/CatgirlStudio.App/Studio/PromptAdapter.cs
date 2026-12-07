@@ -1,3 +1,6 @@
+using System.Text.Json.Nodes;
+using CatgirlStudio.Core;
+
 namespace CatgirlStudio.App.Studio;
 
 internal enum PromptImageProvider
@@ -14,13 +17,18 @@ internal sealed record PromptSubject(string Id, IReadOnlyList<PromptPiece> Piece
 
 // Existing requests carry authored text. A structured producer can supply the subjects
 // alongside it without asking an adapter to recover garment associations from prose.
+// Fields are the prompt template's placeholders with their own texts (PromptEngine.Fields),
+// so an adapter can write each choice in its model's form instead of parsing the prose.
 internal sealed record PromptAdapterInput(
-    string ExistingText, string? ManualText = null, int ParticipantCount = 1, IReadOnlyList<PromptSubject>? Subjects = null)
+    string ExistingText, string? ManualText = null, int ParticipantCount = 1, IReadOnlyList<PromptSubject>? Subjects = null,
+    IReadOnlyList<PromptField>? Fields = null)
 {
     internal string EffectiveText => ManualText ?? ExistingText;
 }
 
-internal sealed record AdaptedPrompt(string Positive, string? Negative = null);
+// Chunks are encoded separately and concatenated, so a 75-token CLIP window never cuts a phrase.
+// Trace records what each field became, for the image's sidecar.
+internal sealed record AdaptedPrompt(string Positive, string? Negative = null, IReadOnlyList<string>? Chunks = null, JsonObject? Trace = null);
 
 // Future adapter sketch (illustrative only):
 // Participant 1 wears the piece in slot "top", identified as "jacket".
@@ -40,7 +48,7 @@ internal static class PromptAdapters
     internal static PromptAdapter Select(PromptImageProvider provider, string model) => provider switch
     {
         PromptImageProvider.OpenAi => PreserveText,
-        PromptImageProvider.ComfyUi => input => LocalWorkflow.Encode(model, input),
+        PromptImageProvider.ComfyUi => input => LocalPromptAdapters.Adapt(model, input),
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 

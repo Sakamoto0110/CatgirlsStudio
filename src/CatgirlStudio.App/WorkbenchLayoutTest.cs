@@ -111,6 +111,31 @@ internal static class WorkbenchLayoutTest
                     $"previous widths restored at {w}x{h} {dpi}");
             }
 
+            var provider = Find<ComboBox>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Provedor de imagens");
+            var seed = Find<TextBox>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Seed da GPU local");
+            var dice = Find<Button>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Sortear seed");
+            var seedLock = Find<ToggleButton>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Travar seed");
+            var count = Find<ComboBox>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Quantidade de imagens");
+            var cloudQuality = Find<ComboBox>(window.Studio).Single(control => AutomationProperties.GetName(control) == "Qualidade OpenAI");
+            var previousProvider = provider.SelectedItem;
+            Ui.Select(provider, item => item is KeyValuePair<string, string> pair && pair.Key == "local");
+            const string longSeed = "18446744073709551615";
+            seed.Text = longSeed;
+            seedLock.IsChecked = true;
+            foreach (double dpi in new[] { 1.0, 1.25 })
+            {
+                Display(1280, 720, dpi);
+                var countStart = count.TranslatePoint(new Point(), window.Studio);
+                var lockEnd = seedLock.TranslatePoint(new Point(seedLock.ActualWidth, 0), window.Studio);
+                Check(seed.ActualWidth >= 75 && dice.ActualWidth >= 26 && seedLock.ActualWidth >= 26 && count.ActualWidth >= 70 &&
+                    lockEnd.X < countStart.X && Math.Abs(lockEnd.Y - countStart.Y) < 10 &&
+                    seed.ToolTip?.ToString()?.Contains(longSeed) == true &&
+                    ((FrameworkElement)LogicalTreeHelper.GetParent(cloudQuality)).Visibility == Visibility.Collapsed,
+                    $"the seed, dice, lock and image count share a compact row with the full seed available at {dpi * 100:0}% DPI");
+                Snapshot($"layout-local-seed-1280x720-{dpi * 100:0}pct");
+            }
+            provider.SelectedItem = previousProvider;
+
             Display(1920, 1080);
             var defaults = Widths();
             for (int i = 0; i < dividers.Length; i++)

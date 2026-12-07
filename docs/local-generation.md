@@ -6,6 +6,15 @@ The first request starts ComfyUI in the background. No browser is needed.
 The normal launch uses the chosen provider when you submit a request.
 Use `--simulate` (or its alias `--fake`) to simulate both providers.
 
+## Seed
+
+Enter a whole number from 0 through 18446744073709551615 or use the dice to
+fill the seed field. Hover over the field to read its full value. Lock the
+seed to use the displayed number for every image in a generation, edit, or
+batch. With the lock open, Studio draws a seed per image. Studio remembers
+the last valid number and the lock setting. Select a local gallery image
+with a recorded seed and choose **Usar seed** to copy and lock its value.
+
 ## Runtime
 
 Studio reads `D:\LLMs\configurations\models_manifest.json` and checks for
@@ -17,6 +26,13 @@ in place. Studio reuses a CUDA server at `127.0.0.1:8188` or runs
 by Studio is stopped on exit. A local failure never triggers a cloud request.
 Check `D:\LLMs\logs` for startup or out-of-memory errors.
 
+For a cold start, Studio checks the standard PowerShell 7 installation
+under Program Files, the Microsoft Store execution aliases and absolute
+directories on PATH. This also works when a desktop shortcut inherits a
+PATH without WindowsApps. The launcher requires PowerShell 7. If Studio
+cannot find it, enable the PowerShell 7 app execution alias in Windows
+or install PowerShell 7 in its standard location.
+
 Local jobs run serially. Use opaque backgrounds and at most one PNG input.
 Editing uses image-to-image diffusion with denoise 0.72. Results can retain
 old details or change identity. A single reference is not an identity lock.
@@ -25,10 +41,11 @@ The model profile sets the sampling pixel budget. Studio preserves aspect
 ratio to the nearest latent grid and uses Lanczos to deliver the selected
 output size. Resizing does not add native detail.
 
-The gallery sidecar records transport, original prompt, actual conditioning,
-seed, sampling dimensions, resize method and model settings. The manifest
-digest identifies the declared checkpoint. For local jobs, the sidecar's
-`costUsd` field is zero.
+The gallery sidecar records the effective sampler seed in `seed` and
+`localGeneration.seed`, alongside transport, original prompt, actual
+conditioning, sampling dimensions, resize method and model settings.
+The manifest digest identifies the declared checkpoint. For local jobs, the
+sidecar's `costUsd` field is zero.
 ComfyUI can retain history and temporary previews. After successful edits,
 Studio removes its own matching upload in the configured input folder.
 Interrupted requests may leave input files behind.

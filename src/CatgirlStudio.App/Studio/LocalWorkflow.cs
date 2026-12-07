@@ -63,7 +63,7 @@ internal static class LocalWorkflow
         return new(prefix + string.Join(", ", cues), negative);
     }
 
-    internal static JsonObject Build(JsonElement model, ImageRequest request, string? input, long seed, out JsonObject receipt)
+    internal static JsonObject Build(JsonElement model, ImageRequest request, string? input, ulong seed, out JsonObject receipt)
     {
         string key = model.GetProperty("key").GetString()!;
         var settings = model.GetProperty("settings");

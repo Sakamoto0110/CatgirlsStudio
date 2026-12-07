@@ -62,6 +62,44 @@ internal static class LocalGeneration
         catch (HttpRequestException e) when (e.StatusCode is null) { return false; }
     }
 
+    static IEnumerable<string> PowerShellHosts()
+    {
+        // Desktop shortcuts may inherit a PATH without the Store's app execution aliases.
+        var apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WindowsApps");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "PowerShell", "7", "pwsh.exe");
+        yield return Path.Combine(apps, "Microsoft.PowerShell_8wekyb3d8bbwe", "pwsh.exe");
+        yield return Path.Combine(apps, "pwsh.exe");
+        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            var directory = entry.Trim().Trim('"');
+            if (Path.IsPathFullyQualified(directory)) yield return Path.Combine(directory, "pwsh.exe");
+        }
+    }
+
+    static Process StartServer()
+    {
+        foreach (var host in PowerShellHosts().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(host)) continue;
+            var start = new ProcessStartInfo(host)
+            {
+                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Root, ArgumentList = { "-NoProfile", "-NonInteractive", "-File", Launcher }
+            };
+            start.Environment.Remove(OpenAiImages.KeyVariable);
+            start.Environment.Remove("OPENAI_API_KEY");
+            try { return Process.Start(start) ?? throw new StudioException("Não foi possível iniciar o ComfyUI."); }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode is 2 or 3)
+            {
+                // An app execution alias can exist even if its target was removed.
+                continue;
+            }
+        }
+        throw new StudioException("PowerShell 7 (pwsh.exe) não encontrado. Instale-o ou ative seu alias no Windows.");
+    }
+
     public static async Task StartAsync(CancellationToken ct)
     {
         if (!Enabled || !Available) throw new StudioException("Geração local desativada ou indisponível.");
@@ -73,14 +111,8 @@ internal static class LocalGeneration
             if (owned is null || owned.HasExited)
             {
                 owned?.Dispose();
-                var start = new ProcessStartInfo("pwsh.exe")
-                {
-                    UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
-                    WorkingDirectory = Root, ArgumentList = { "-NoProfile", "-NonInteractive", "-File", Launcher }
-                };
-                start.Environment.Remove(OpenAiImages.KeyVariable);
-                start.Environment.Remove("OPENAI_API_KEY");
-                owned = Process.Start(start) ?? throw new StudioException("Não foi possível iniciar o ComfyUI.");
+                owned = null;
+                owned = StartServer();
             }
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed < TimeSpan.FromMinutes(4))
@@ -111,7 +143,17 @@ internal static class LocalGeneration
         finally { process.Dispose(); }
     }
 
-    public static async Task<ApiResult> GenerateAsync(ImageRequest request, CancellationToken ct)
+    internal static ulong RandomSeed() => (ulong)Random.Shared.NextInt64(1L << 52);
+
+    internal static ulong[] Seeds(int count, ulong? fixedSeed)
+    {
+        if (count is < 1 or > 10) throw new StudioException("Quantidade inválida.");
+        var seeds = new ulong[count];
+        for (int i = 0; i < count; i++) seeds[i] = fixedSeed ?? RandomSeed();
+        return seeds;
+    }
+
+    public static async Task<ApiResult> GenerateAsync(ImageRequest request, IReadOnlyList<ulong> seeds, CancellationToken ct)
     {
         var body = request.Body;
         var model = body["model"]!.ToString();
@@ -143,11 +185,8 @@ internal static class LocalGeneration
             }
             var images = new List<byte[]>();
             var jobs = new JsonArray();
-            int count = body["n"]?.GetValue<int>() ?? 1;
-            if (count is < 1 or > 10) throw new StudioException("Quantidade inválida.");
-            for (int i = 0; i < count; i++)
+            foreach (var seed in seeds)
             {
-                var seed = Random.Shared.NextInt64(1L << 52);
                 var graph = LocalWorkflow.Build(profile, request, input, seed, out var settings);
                 using var sent = await Http.PostAsJsonAsync("prompt", new { prompt = graph }, ct);
                 if (!sent.IsSuccessStatusCode)

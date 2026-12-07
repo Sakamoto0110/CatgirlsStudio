@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -32,6 +34,7 @@ internal static class StudioWorkflowSelfTest
         try
         {
             await Gallery(report, engine, explicitStore, api, Check);
+            await SeedControls(report, engine, api, Check);
             await Toolbar(report, new MainWindow(new Workbench(engine, transient: true, dice: dice), api, explicitStore, composer, weighted), Check);
         }
         catch (Exception failure) { error = failure.ToString(); }
@@ -50,6 +53,8 @@ internal static class StudioWorkflowSelfTest
         var custom = Path.Combine(data, "pasta personalizada");
         Directory.CreateDirectory(Path.Combine(custom, "Manifests"));
         Directory.CreateDirectory(Path.Combine(custom, "thumbs"));
+        Directory.CreateDirectory(Path.Combine(custom, "sunburst", "Manifests"));
+        check(Directory.GetDirectories(defaultFolder).Length == 0, "opening the default library creates no model or sidecar directories");
         int renders = 0;
         bool fail = false;
         var upscaling = new ImageUpscaling(store, (path, options, _) =>
@@ -78,26 +83,48 @@ internal static class StudioWorkflowSelfTest
         await reopened.Generate();
         var original = reopened.Current!;
         check(original is not null && renders == 0 && Complete(original), "a default-folder generation with automatic off saves only its original");
-        check(Directory.EnumerateFiles(defaultFolder, "*.png").Count() == 1, "default folder keeps PNGs in the root");
+        check(original!.Folder == Path.Combine(defaultFolder, "Sunburst") && !Directory.EnumerateFiles(defaultFolder, "*.png").Any() &&
+            Directory.GetDirectories(defaultFolder).Length == 1 && !Directory.Exists(Path.Combine(original.Folder, "upscaled")),
+            "the default library creates only the requested model folder and defers upscaled until needed");
         await reopened.UpscaleWith(3, false);
         string manualPath = store.UpscaledPath(original!, 3, false)!;
         var manual = store.Get(Path.GetFileNameWithoutExtension(manualPath))!;
-        check(Complete(manual) && manual.IsUpscaled && manual.Parent == original!.Id && manual.CostUsd == 0 &&
+        check(Complete(manual) && manual.IsUpscaled && manual.Parent == original.Id && manual.CostUsd == 0 &&
+            manual.Folder == Path.Combine(original.Folder, "upscaled") && manual.MetadataFolder == original.Folder &&
             Png.SizeOf(File.ReadAllBytes(manual.Path)) == (36, 24), "manual upscale saves a linked three-file asset in the default folder");
 
         const string legacyId = "20200101-000000-legacy";
         var legacyPng = Path.Combine(custom, legacyId + ".png");
         var legacySidecar = Path.ChangeExtension(legacyPng, ".json");
         File.WriteAllBytes(legacyPng, FixturePng(12, 8));
-        File.WriteAllText(legacySidecar, new JsonObject { ["id"] = legacyId, ["file"] = legacyId + ".png" }.ToJsonString());
+        var legacyMeta = new JsonObject { ["id"] = legacyId, ["file"] = legacyId + ".png", ["model"] = "local:pony" }.ToJsonString();
+        File.WriteAllText(legacySidecar, legacyMeta);
+        var legacyScale = Path.Combine(custom, "2x");
+        Directory.CreateDirectory(legacyScale);
+        var legacyScalePng = Path.Combine(legacyScale, legacyId + ".png");
+        File.WriteAllBytes(legacyScalePng, FixturePng(24, 16));
+        const string flatDerivativeId = legacyId + "-up-4x";
+        var flatDerivative = Path.Combine(custom, flatDerivativeId + ".png");
+        File.WriteAllBytes(flatDerivative, FixturePng(48, 32));
+        File.WriteAllText(Path.Combine(custom, "Manifests", flatDerivativeId + ".json"), new JsonObject
+        {
+            ["id"] = flatDerivativeId, ["file"] = flatDerivativeId + ".png", ["model"] = "local:pony", ["kind"] = "upscale", ["parent"] = legacyId
+        }.ToJsonString());
         store.Output.Set(custom);
         var pick = Controls<Button>(reopened).Single(button => AutomationProperties.GetName(button) == "Configurar pasta de saída");
         check(pick.IsEnabled && pick.ToolTip.ToString()!.Contains(custom), "folder configuration shows the effective custom path");
         var restoredStore = ImageStore.Open(data, null);
-        check(restoredStore.Folder == custom && restoredStore.Recent(10).Single().Id == legacyId &&
-            File.Exists(legacySidecar), "custom preference reopens and reads the legacy manifest in place");
-        check(Directory.GetDirectories(custom).Count(path => Path.GetFileName(path).Equals("manifests", StringComparison.OrdinalIgnoreCase)) == 1,
-            "Windows uses the existing Manifests directory");
+        var oldOriginal = restoredStore.Get(legacyId)!;
+        check(restoredStore.Folder == custom && restoredStore.Recent(10).Select(image => image.Id).ToHashSet().SetEquals([legacyId, flatDerivativeId]) &&
+            oldOriginal.Path == legacyPng && ImageStore.InputOf(restoredStore.Get(flatDerivativeId)!).Path == legacyPng,
+            "custom preference reopens legacy root-level sidecars and flat derivatives in place");
+        check(restoredStore.UpscaledPath(oldOriginal, 2, false) == legacyScalePng && restoredStore.UpscaledPath(oldOriginal, 4, false) == flatDerivative,
+            "existing legacy upscale variants are found in both previous layouts");
+        var fromFlatOriginal = store.SaveUpscaled(oldOriginal, new(3, false), FixturePng(36, 24));
+        var reopenedFlat = ImageStore.Open(data, null).Get(Path.GetFileNameWithoutExtension(fromFlatOriginal))!;
+        check(reopenedFlat.Folder == Path.Combine(custom, "Pony", "upscaled") && Complete(reopenedFlat) &&
+            ImageStore.InputOf(reopenedFlat).Path == legacyPng && File.ReadAllText(legacySidecar) == legacyMeta,
+            "a new upscale from a legacy image uses its model folder and resolves its unmoved parent");
 
         Controls<RadioButton>(reopened).Single(button => button.Tag is 4).IsChecked = true;
         Controls<ToggleButton>(reopened).Single(button => button.Content as string == "TTA").IsChecked = true;
@@ -108,8 +135,11 @@ internal static class StudioWorkflowSelfTest
         var successful = await gen.Run(request);
         var derivativePaths = successful.Images.Select(image => store.UpscaledPath(image, 4, true)).ToList();
         check(successful.Images.Count == 2 && derivativePaths.All(File.Exists) && renders == 3 &&
-            successful.Images.All(image => Complete(image) && image.Folder == custom),
+            successful.Images.All(image => Complete(image) && image.Folder == Path.Combine(custom, "Sunburst")),
             "automatic 4× TTA processes every image returned by a single request");
+        var sunburstFolder = Directory.GetDirectories(custom).Single(path => Path.GetFileName(path).Equals("Sunburst", StringComparison.OrdinalIgnoreCase));
+        check(Path.GetFileName(sunburstFolder) == "sunburst" && Directory.GetDirectories(sunburstFolder).Any(path => Path.GetFileName(path) == "Manifests"),
+            "generation reuses the existing model directory and Manifests casing");
         var derivative = store.Get(Path.GetFileNameWithoutExtension(derivativePaths[0]))!;
         var parent = successful.Images[0];
         check(Complete(derivative) && derivative.Parent == parent.Id && derivative.IsUpscaled &&
@@ -121,8 +151,25 @@ internal static class StudioWorkflowSelfTest
             !text.Text.Contains("US$", StringComparison.Ordinal)), "the local upscale caption identifies Real-ESRGAN without a price");
         Arrange(reopened, 530, 810);
         App.Snap(reopened, Evidence(report, "automatic-upscale.png"));
-        var reopenedDerivative = ImageStore.Open(data, null).Get(derivative.Id)!;
-        var edit = await Generation.EditOf(reopenedDerivative, "Change the lighting", wb.Sel.Clone(), model, "medium");
+        var shell = new List<ProcessStartInfo>();
+        var reopenedGalleryStore = ImageStore.Open(data, null);
+        var reopenedGallery = new StudioPanel(wb, api, reopenedGalleryStore, new PromptPanel(wb), upscaling, shell.Add);
+        var reopenedDerivative = reopenedGallery.Current!;
+        check(reopenedDerivative?.Path == derivative.Path && reopenedGalleryStore.ThumbPath(reopenedDerivative!) ==
+            Path.Combine(derivative.MetadataFolder, "thumbs", derivative.FileName) &&
+            reopenedGalleryStore.Recent(100).Any(image => image.Id == legacyId),
+            "reopening restores the selected derivative and finds its shared thumbnail alongside the legacy gallery");
+        foreach (var asset in new[] { reopenedDerivative!, oldOriginal })
+        {
+            reopenedGallery.Pick(asset);
+            Controls<Button>(reopenedGallery).Single(button => Label(button) == "Abrir").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Controls<Button>(reopenedGallery).Single(button => Label(button) == "Mostrar na pasta").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        }
+        check(shell.Count == 4 && shell[0].FileName == derivative.Path && shell[0].UseShellExecute &&
+            shell[1].FileName == "explorer.exe" && shell[1].Arguments == $"/select,\"{derivative.Path}\"" &&
+            shell[2].FileName == legacyPng && shell[3].Arguments == $"/select,\"{legacyPng}\"",
+            "Open and Show in folder target the stored paths without launching a file viewer or Explorer");
+        var edit = await Generation.EditOf(reopenedDerivative!, "Change the lighting", wb.Sel.Clone(), model, "medium");
         check(edit.Parent == parent.Id && edit.Body["size"]!.ToString() == parent.Size &&
             edit.Body["images"]![0]!["image_url"]!.ToString().EndsWith(Convert.ToBase64String(File.ReadAllBytes(parent.Path)), StringComparison.Ordinal),
             "editing a reopened upscale sends the linked original at its provider size");
@@ -153,12 +200,12 @@ internal static class StudioWorkflowSelfTest
         release.SetResult();
         await Until(() => !queue.Busy);
         api.Gate = null;
-        check(queue.Jobs.All(job => job.State == JobState.Done && job.Image is { } image && image.Folder == custom &&
+        check(queue.Jobs.All(job => job.State == JobState.Done && job.Image is { } image && image.OutputRoot == custom &&
             Complete(image) && store.UpscaledPath(image, 4, true) is { } expanded && File.Exists(expanded)),
             "queued jobs and additions to an active batch retain its directory, with automatic settings taken at submission");
         check(store.Folder == defaultFolder && ImageStore.Open(data, null).Folder == defaultFolder &&
             ImageStore.Open(data, null).Get(derivative.Id)?.Path == derivative.Path &&
-            store.Recent(100).All(image => image.Folder == defaultFolder),
+            store.Recent(100).All(image => image.OutputRoot == defaultFolder),
             "restoring default survives reopening, keeps old links and scopes the current gallery");
 
         var missing = Path.Combine(data, "temporarily-unavailable");
@@ -167,12 +214,136 @@ internal static class StudioWorkflowSelfTest
         check(fallback.Folder == defaultFolder && fallback.Output.Preferred == missing && !Directory.Exists(missing) &&
             fallback.Output.Notice?.Contains(defaultFolder) == true && pick.ToolTip.ToString()!.Contains(defaultFolder),
             "an unavailable configured folder falls back to the reported effective default");
+        var fallbackImage = (await new Generation(api, fallback).Run(request)).Images[0];
+        check(fallbackImage.Folder == Path.Combine(defaultFolder, "Sunburst") && Complete(fallbackImage),
+            "generation in the AppData-style fallback uses the same model layout");
         check(!explicitStore.Output.CanChange && explicitStore.Folder != defaultFolder && explicitStore.Recent(10).Count == 0,
             "explicit --out has separate storage and cannot be overridden by the saved preference");
 
         Arrange(reopened, 530, 810);
         App.Snap(reopened, Evidence(report, "output-controls.png"));
         upscaling.Stop();
+    }
+
+    static async Task SeedControls(string report, PromptEngine engine, FixtureApi api, Action<bool, string> check)
+    {
+        var store = new ImageStore(Path.Combine(AppPaths.Data, "seed-test"));
+        var wb = new Workbench(engine, transient: true);
+        wb.SetValue("background", "white");
+        wb.SetValue("format", "square");
+        var prompt = new PromptPanel(wb);
+        var panel = new StudioPanel(wb, api, store, prompt);
+        var provider = Named<ComboBox>(panel, "Provedor de imagens");
+        var localModel = Named<ComboBox>(panel, "Modelo da GPU local");
+        var count = Named<ComboBox>(panel, "Quantidade de imagens");
+        var quality = Named<ComboBox>(panel, "Qualidade OpenAI");
+        var seed = Named<TextBox>(panel, "Seed da GPU local");
+        var seedLock = Named<ToggleButton>(panel, "Travar seed");
+        var dice = Named<Button>(panel, "Sortear seed");
+        void Select(ComboBox combo, string key) => Ui.Select(combo, item => item is KeyValuePair<string, string> pair && pair.Key == key);
+        var cloudCalls = api.Calls;
+        Select(provider, "local");
+        if (localModel.Items.Count == 0) throw new InvalidOperationException("The offline fixture requires a selectable local model.");
+        seedLock.IsChecked = false;
+        seed.Text = "0";
+        dice.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        check(ulong.TryParse(seed.Text, out var rolled) && rolled != 0 && panel.Gen.FixedLocalSeed is null,
+            "the dice fills the seed field while an unlocked request continues to choose a seed per image");
+        seed.Text = "0";
+        seedLock.IsChecked = true;
+        seed.Text = "18446744073709551616";
+        check(panel.ProviderIssue is not null && !Controls<Button>(panel).Single(button => Label(button) == "Gerar imagem").IsEnabled,
+            "out-of-range locked values block local generation");
+        seed.Text = "0";
+        Ui.Select(count, item => item is 2);
+        await panel.Generate();
+        var locked = store.Recent(10);
+        check(locked.Count == 2 && locked.All(image => image.LocalSeed == 0 && image.Meta["seed"]?.GetValue<ulong>() == 0),
+            "locked zero is recorded for every image in a multi-image local request");
+        var original = panel.Current!;
+        wb.SetValue("eyeColor", wb.Sel.Values.GetValueOrDefault("eyeColor") == "amber" ? "blue" : "amber");
+        prompt.TypeEdit("Change the eye color.");
+        await panel.ApplyEdit();
+        check(panel.Current is { Kind: "edit", LocalSeed: 0 } edited && edited.Parent == original.Id,
+            "quick edit captures locked zero and links the original");
+
+        BatchJob Job(StoredImage? source = null, bool reference = false) => new()
+        {
+            Axis = "repeat", Kind = "Fixture", Label = "Seed", Selection = wb.Sel.Clone(), Prompt = "Offline seed fixture",
+            Source = source, UsesReference = reference
+        };
+        panel.Batch.Add([Job(), Job(original), Job(original, reference: true)]);
+        panel.Batch.Start(panel.Model, panel.Quality);
+        seedLock.IsChecked = false;
+        await Until(() => !panel.Batch.Busy);
+        check(panel.Batch.Jobs.All(job => job.State == JobState.Done && job.Image?.LocalSeed == 0) &&
+            panel.Batch.Jobs.Select(job => job.Image!.Kind).SequenceEqual(["generate", "edit", "reference"]),
+            "batch generation, edit and reference retain the submitted seed after unlocking during the batch");
+        panel.Batch.Clear();
+        panel.Batch.Add([Job(), Job(), Job()]);
+        panel.Batch.Start(panel.Model, panel.Quality);
+        await Until(() => !panel.Batch.Busy);
+        var batchSeeds = panel.Batch.Jobs.Select(job => job.Image?.LocalSeed).ToArray();
+        check(batchSeeds.All(value => value.HasValue) && batchSeeds.Distinct().Count() == 3,
+            "unlocked batch jobs record separate random seeds");
+        var beforeUnlocked = store.Recent(100).Select(image => image.Id).ToHashSet();
+        await panel.Generate();
+        var unlocked = store.Recent(100).Where(image => !beforeUnlocked.Contains(image.Id)).ToList();
+        check(unlocked.Count == 2 && unlocked.All(image => image.LocalSeed.HasValue) && unlocked.Select(image => image.LocalSeed).Distinct().Count() == 2 &&
+            api.Calls == cloudCalls, "unlocked multi-image requests draw one seed per image without calling the cloud provider");
+
+        const string legacyId = "20200101-000000-seed";
+        var legacyPng = Path.Combine(store.Folder, legacyId + ".png");
+        var longSeed = ulong.MaxValue.ToString(CultureInfo.InvariantCulture);
+        File.WriteAllBytes(legacyPng, FixturePng(12, 8));
+        File.WriteAllText(Path.ChangeExtension(legacyPng, ".json"), new JsonObject
+        {
+            ["id"] = legacyId, ["file"] = legacyId + ".png", ["model"] = panel.Model, ["seed"] = 19,
+            ["localGeneration"] = new JsonObject { ["seed"] = ulong.MaxValue }
+        }.ToJsonString());
+        panel.Pick(store.Get(legacyId)!);
+        Controls<Button>(panel).Single(button => Label(button) == "Usar seed").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        var reopened = new StudioPanel(wb, api, new ImageStore(store.Folder), new PromptPanel(wb));
+        var reopenedSeed = Named<TextBox>(reopened, "Seed da GPU local");
+        check(reopenedSeed.Text == longSeed && reopenedSeed.ToolTip?.ToString()?.Contains(longSeed) == true &&
+            Named<ToggleButton>(reopened, "Travar seed").IsChecked == true && reopened.Gen.FixedLocalSeed == ulong.MaxValue && reopened.Current?.Id == legacyId,
+            "gallery reuse reads the effective legacy sampler seed and restores its full value and lock after reopening");
+        Arrange(reopened, 300, 510);
+        App.Snap(reopened, Evidence(report, "seed-controls.png"));
+
+        using var profile = JsonDocument.Parse("""
+            {"key":"pony","file":"fixture.safetensors","vae":null,"clip_skip":null,"sha256":"fixture",
+             "settings":{"width":1024,"height":1024,"steps":20,"cfg":7,"sampler":"euler","scheduler":"normal"}}
+            """);
+        var localRequest = Generation.New(wb.Sel.Clone(), "Fixture", panel.Model, panel.Quality);
+        foreach (var value in new[] { 0UL, ulong.MaxValue })
+        {
+            var graph = LocalWorkflow.Build(profile.RootElement, localRequest, null, value, out var receipt);
+            check(graph["7"]?["inputs"]?["seed"]?.GetValue<ulong>() == value && receipt["seed"]?.GetValue<ulong>() == value,
+                $"the offline ComfyUI graph and receipt preserve the exact numeric seed {value}");
+        }
+
+        foreach (var (model, folder) in new[] { ("local:noobai", "NoobAI"), ("local:pony", "Pony"), ("local:sdxl", "SDXL"),
+            ("local:sd15", "SD15"), ("local:illustrious", "Illustrious"), ("local:realvis", "RealisticVision") })
+        {
+            var image = store.Save(FixturePng(12, 8), new JsonObject { ["model"] = model }, null);
+            check(image.Folder == Path.Combine(store.Folder, folder) && Complete(image) && store.Get(image.Id)?.Path == image.Path,
+                $"{model} saves and reopens in {folder}");
+        }
+        Select(provider, "openai");
+        Select(Named<ComboBox>(panel, "Modelo OpenAI"), "gpt-image-2.6-flare");
+        Ui.Select(quality, item => item as string == "xhigh");
+        await panel.Generate();
+        var flare = panel.Current!;
+        check(api.Calls == cloudCalls + 1 && api.LastBody?["quality"]?.GetValue<string>() == "xhigh" &&
+            api.LastBody?["model"]?.GetValue<string>() == "gpt-image-2.6-flare" && api.LastBody?["n"]?.GetValue<int>() == 2 &&
+            api.LastBody?.ContainsKey("seed") == false && flare.Meta.ContainsKey("seed") == false,
+            "OpenAI retains its quality, count and payload shape with a saved local seed");
+        var flareUpscale = store.SaveUpscaled(flare, new(2, false), FixturePng(24, 16));
+        var flareReopened = new ImageStore(store.Folder).Get(Path.GetFileNameWithoutExtension(flareUpscale))!;
+        check(flare.Folder == Path.Combine(store.Folder, "Flare") && flareReopened.Folder == Path.Combine(flare.Folder, "upscaled") &&
+            Complete(flareReopened) && ImageStore.InputOf(flareReopened).Path == flare.Path,
+            "Flare originals and derivatives use the Flare model folder and reopen with the original linked");
     }
 
     static async Task Toolbar(string report, MainWindow window, Action<bool, string> check)
@@ -218,8 +389,8 @@ internal static class StudioWorkflowSelfTest
     }
 
     static bool Complete(StoredImage image) => File.Exists(image.Path) &&
-        File.Exists(Path.Combine(image.Folder, "manifests", image.Id + ".json")) &&
-        File.Exists(Path.Combine(image.Folder, "thumbs", image.Id + ".png"));
+        File.Exists(Path.Combine(image.MetadataFolder, "manifests", image.Id + ".json")) &&
+        File.Exists(Path.Combine(image.MetadataFolder, "thumbs", image.Id + ".png"));
 
     static bool DisabledShortcut(Button button)
     {
@@ -234,6 +405,9 @@ internal static class StudioWorkflowSelfTest
 
     static IEnumerable<T> Controls<T>(DependencyObject root) =>
         CheckpointTest.Descendants(root).OfType<T>();
+
+    static T Named<T>(DependencyObject root, string name) where T : DependencyObject =>
+        Controls<T>(root).Single(control => AutomationProperties.GetName(control) == name);
 
     static string Evidence(string report, string name) => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(report))!, name);
 
@@ -260,10 +434,12 @@ internal static class StudioWorkflowSelfTest
         public bool HasKey => true;
         public int Calls { get; private set; }
         public Task? Gate { get; set; }
+        public JsonObject? LastBody { get; private set; }
 
         public async Task<ApiResult> PostAsync(string endpoint, JsonObject body, CancellationToken ct)
         {
             Calls++;
+            LastBody = body.DeepClone().AsObject();
             if (Gate is { } gate) await gate.WaitAsync(ct);
             var count = body["n"]?.GetValue<int>() ?? 1;
             return new ApiResult(Enumerable.Range(0, count).Select(_ => FixturePng(12, 8)).ToList(), null, "fixture");

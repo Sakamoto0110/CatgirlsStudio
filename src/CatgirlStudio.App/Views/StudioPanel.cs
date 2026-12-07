@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -26,8 +27,14 @@ internal sealed class StudioPanel : UserControl
     readonly ImageStore store;
     readonly Generation gen;
     readonly PromptPanel promptPanel;
+    readonly Action<ProcessStartInfo>? openShell;
     readonly ComboBox provider, cloudModel, localModel, quality, count;
-    readonly FrameworkElement qualityCell;
+    readonly FrameworkElement qualityCell, seedCell;
+    readonly Grid generationRow;
+    readonly TextBox seedInput;
+    readonly ToggleButton seedLock;
+    readonly Button reuseSeed;
+    ulong lastSeed = LocalGeneration.RandomSeed();
     readonly Button generate, batchButton;
     readonly Button openImage, outputButton;
     readonly MenuItem resetOutput;
@@ -69,15 +76,17 @@ internal sealed class StudioPanel : UserControl
         : $"OpenAI · {ModelName(Model)} · {QualityName(Quality)}";
     /// <summary>The image shown changed.</summary>
     internal event Action? CurrentChanged;
-    /// <summary>The model or quality changed.</summary>
+    /// <summary>The provider options changed.</summary>
     internal event Action? SettingsChanged;
 
-    public StudioPanel(Workbench wb, IImageApi api, ImageStore store, PromptPanel promptPanel, ImageUpscaling? upscaling = null)
+    public StudioPanel(Workbench wb, IImageApi api, ImageStore store, PromptPanel promptPanel,
+        ImageUpscaling? upscaling = null, Action<ProcessStartInfo>? openShell = null)
     {
         this.wb = wb;
         this.api = api;
         this.store = store;
         this.promptPanel = promptPanel;
+        this.openShell = openShell;
         gen = new Generation(api, store, upscaling);
         Batch = new BatchQueue(gen);
 
@@ -95,10 +104,39 @@ internal sealed class StudioPanel : UserControl
         AutomationProperties.SetName(provider, "Provedor de imagens");
         AutomationProperties.SetName(cloudModel, "Modelo OpenAI");
         AutomationProperties.SetName(localModel, "Modelo da GPU local");
+        AutomationProperties.SetName(quality, "Qualidade OpenAI");
         var modelSwitch = new Grid { Children = { cloudModel, localModel } };
         var providerRow = OptionRow(Option("Provedor", provider), Option("Modelo", modelSwitch));
         qualityCell = Option("Qualidade", quality);
-        var generationRow = OptionRow(qualityCell, Option("Quantidade", count));
+        seedInput = Ui.Input("Seed");
+        seedInput.Text = lastSeed.ToString(CultureInfo.InvariantCulture);
+        seedInput.MaxLength = 20;
+        seedInput.MinHeight = 32;
+        seedInput.Padding = new Thickness(5, 2, 5, 2);
+        AutomationProperties.SetName(seedInput, "Seed da GPU local");
+        seedInput.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(char.IsAsciiDigit);
+        DataObject.AddPastingHandler(seedInput, (_, e) =>
+        {
+            if (e.DataObject.GetData(DataFormats.UnicodeText) is not string value || !value.All(char.IsAsciiDigit))
+                e.CancelCommand();
+        });
+        var rollSeed = Ui.Icon(Ui.IconDice,
+            "Sortear um número para o campo. Trave a seed para usar esse valor nas próximas imagens.",
+            (_, _) => SetSeed(LocalGeneration.RandomSeed()));
+        seedLock = Ui.LockToggle("Travar seed para repetir este valor. Destravada, cada imagem recebe uma seed aleatória.");
+        rollSeed.Width = seedLock.Width = 28;
+        rollSeed.Margin = seedLock.Margin = new Thickness(4, 0, 0, 0);
+        AutomationProperties.SetName(rollSeed, "Sortear seed");
+        AutomationProperties.SetName(seedLock, "Travar seed");
+        AutomationProperties.SetName(count, "Quantidade de imagens");
+        var seedControls = new DockPanel();
+        DockPanel.SetDock(seedLock, Dock.Right);
+        DockPanel.SetDock(rollSeed, Dock.Right);
+        seedControls.Children.Add(seedLock);
+        seedControls.Children.Add(rollSeed);
+        seedControls.Children.Add(seedInput);
+        seedCell = Option("Seed", seedControls);
+        generationRow = OptionRow(new Grid { Children = { qualityCell, seedCell } }, Option("Quantidade", count));
         generationRow.Margin = new Thickness(0, 8, 0, 0);
         providerNote.TextWrapping = TextWrapping.Wrap;
         var options = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { providerRow, generationRow, providerNote } };
@@ -132,6 +170,8 @@ internal sealed class StudioPanel : UserControl
         openImage = Ui.IconTextButton(Ui.IconOpen, "Abrir", click: (_, _) => { if (current != null) Open(current.Path); });
         captionActions.Children.Add(openImage);
         captionActions.Children.Add(Ui.IconTextButton(Ui.IconFolder, "Mostrar na pasta", click: (_, _) => ShowInFolder()));
+        reuseSeed = Ui.IconTextButton(Ui.IconCopy, "Usar seed", click: (_, _) => ReuseSeed());
+        captionActions.Children.Add(reuseSeed);
         var outputMenu = new ContextMenu { Background = Ui.Res<Brush>("Surface2"), Foreground = Ui.Res<Brush>("Ink") };
         var chooseOutput = new MenuItem { Header = "Escolher pasta de saída…" };
         chooseOutput.Click += (_, _) => ChooseOutput();
@@ -212,7 +252,11 @@ internal sealed class StudioPanel : UserControl
                 SaveSettings();
                 SettingsChanged?.Invoke();
             };
+        seedInput.TextChanged += (_, _) => SeedSettingsChanged();
+        seedLock.Checked += (_, _) => SeedSettingsChanged();
+        seedLock.Unchecked += (_, _) => SeedSettingsChanged();
         LoadSettings();
+        UpdateSeed();
         gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
         LoadGallery();
         RefreshOutput();
@@ -260,9 +304,16 @@ internal sealed class StudioPanel : UserControl
         ? LocalGeneration.SelectableModels.GetValueOrDefault(model, model)
         : Pricing.Models.GetValueOrDefault(model, model);
 
-    internal string? ProviderIssue => IsLocal
-        ? Model.Length > 0 ? null : LocalGeneration.Available ? "Escolha um modelo instalado para a GPU local." : LocalGeneration.Status
-        : api.HasKey ? null : $"Configure a variável {OpenAiImages.KeyVariable} para usar a OpenAI.";
+    internal string? ProviderIssue
+    {
+        get
+        {
+            if (!IsLocal) return api.HasKey ? null : $"Configure a variável {OpenAiImages.KeyVariable} para usar a OpenAI.";
+            if (Model.Length == 0) return LocalGeneration.Available ? "Escolha um modelo instalado para a GPU local." : LocalGeneration.Status;
+            return seedLock.IsChecked == true && gen.FixedLocalSeed is null
+                ? "Informe uma seed inteira de 0 a 18446744073709551615 ou destrave a seed." : null;
+        }
+    }
 
     const string LocalRequiresOpaque = "A GPU local exige um fundo opaco.";
 
@@ -306,7 +357,8 @@ internal sealed class StudioPanel : UserControl
         var generateIssue = providerIssue ?? (IsLocal && wb.Sel.Values.GetValueOrDefault("background") == "transparent"
             ? LocalRequiresOpaque + " Escolha outro fundo na ficha da personagem." : null);
         cloudModel.Visibility = qualityCell.Visibility = IsLocal ? Visibility.Collapsed : Visibility.Visible;
-        localModel.Visibility = IsLocal ? Visibility.Visible : Visibility.Collapsed;
+        localModel.Visibility = seedCell.Visibility = IsLocal ? Visibility.Visible : Visibility.Collapsed;
+        generationRow.ColumnDefinitions[0].Width = new GridLength(IsLocal ? 1.65 : 1, GridUnitType.Star);
         localModel.ToolTip = localModel.SelectedItem is ComboBoxItem selected ? selected.Content : null;
         providerNote.Text = IsLocal
             ? (providerIssue ?? (Simulated ? "GPU local simulada" : LocalGeneration.Status)) +
@@ -336,6 +388,8 @@ internal sealed class StudioPanel : UserControl
             : done ?? $"Limpa a transparência e amplia {name}{size} com o Real-ESRGAN no seu PC";
         ToolTipService.SetShowOnDisabled(upscale, true);
         openImage.IsEnabled = current is not null;
+        reuseSeed.Visibility = current?.LocalSeed is null ? Visibility.Collapsed : Visibility.Visible;
+        reuseSeed.ToolTip = current?.LocalSeed is { } seed ? $"Usar e travar a seed {seed} na GPU local" : null;
     }
 
     void Say(string text, bool error = false)
@@ -358,6 +412,33 @@ internal sealed class StudioPanel : UserControl
         gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
         RefreshLabels();
         SaveSettings();
+    }
+
+    void SetSeed(ulong seed) => seedInput.Text = seed.ToString(CultureInfo.InvariantCulture);
+
+    void UpdateSeed()
+    {
+        var valid = ulong.TryParse(seedInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var seed);
+        if (valid) lastSeed = seed;
+        seedInput.ToolTip = valid ? $"Seed {seed}" : null;
+        gen.FixedLocalSeed = valid && seedLock.IsChecked == true ? seed : null;
+    }
+
+    void SeedSettingsChanged()
+    {
+        if (loadingSettings) return;
+        UpdateSeed();
+        RefreshLabels();
+        SaveSettings();
+        SettingsChanged?.Invoke();
+    }
+
+    void ReuseSeed()
+    {
+        if (current?.LocalSeed is not { } seed) return;
+        SetSeed(seed);
+        seedLock.IsChecked = true;
+        Say($"Seed {seed} travada para a GPU local.");
     }
 
     /* ------------------------------------------------------------- actions */
@@ -513,7 +594,7 @@ internal sealed class StudioPanel : UserControl
             Dispatcher.BeginInvoke(() => ImageSaved(image));
             return;
         }
-        if (!OutputFolderSettings.Same(image.Folder, store.Folder)) return;
+        if (!OutputFolderSettings.Same(image.OutputRoot, store.Folder)) return;
         LoadGallery();
         RefreshLabels();
     }
@@ -575,14 +656,20 @@ internal sealed class StudioPanel : UserControl
         Ui.SetText(batchButton, Batch.Busy ? $"Lote  {done}/{total}" : waiting > 0 ? $"Lote  ·  {waiting}" : "Lote");
     }
 
-    static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    void Open(string path) => Launch(new ProcessStartInfo(path) { UseShellExecute = true });
+
+    void Launch(ProcessStartInfo start)
+    {
+        if (openShell is null) Process.Start(start);
+        else openShell(start);
+    }
 
     void ShowInFolder()
     {
         try
         {
             if (current is null) Open(store.Folder);
-            else Process.Start("explorer.exe", $"/select,\"{current.Path}\"");
+            else Launch(new ProcessStartInfo("explorer.exe", $"/select,\"{current.Path}\""));
         }
         catch (System.ComponentModel.Win32Exception e) { Say("Não foi possível abrir a pasta. " + e.Message, error: true); }
     }
@@ -607,7 +694,7 @@ internal sealed class StudioPanel : UserControl
 
     void OutputChanged()
     {
-        if (current is { } image && !OutputFolderSettings.Same(image.Folder, store.Folder))
+        if (current is { } image && !OutputFolderSettings.Same(image.OutputRoot, store.Folder))
         {
             SetCurrent(null);
             if (!busy) Say("");
@@ -656,6 +743,8 @@ internal sealed class StudioPanel : UserControl
                 SelectModel(provider, p.GetString());
             if (r.TryGetProperty("quality", out var q) && q.ValueKind == JsonValueKind.String && Pricing.Qualities.Contains(q.GetString()))
                 Ui.Select(quality, t => (string?)t == q.GetString());
+            if (r.TryGetProperty("localSeed", out var ls) && ls.ValueKind == JsonValueKind.Number && ls.TryGetUInt64(out ulong seed)) SetSeed(seed);
+            if (r.TryGetProperty("localSeedLocked", out var sl)) seedLock.IsChecked = sl.ValueKind == JsonValueKind.True;
             if (r.TryGetProperty("scale", out var sc) && sc.TryGetInt32(out var s) && scales.FirstOrDefault(x => (int)x.Tag == s) is { } radio) radio.IsChecked = true;
             if (r.TryGetProperty("tta", out var tt)) ttaChip.IsChecked = tt.ValueKind == JsonValueKind.True;
             if (r.TryGetProperty("automaticUpscale", out var au)) automatic.IsChecked = au.ValueKind == JsonValueKind.True;
@@ -677,6 +766,7 @@ internal sealed class StudioPanel : UserControl
             {
                 ["provider"] = Chosen(provider), ["model"] = Chosen(cloudModel), ["localModel"] = Chosen(localModel),
                 ["quality"] = Chosen(quality), ["scale"] = scale, ["tta"] = ttaChip.IsChecked == true,
+                ["localSeed"] = lastSeed, ["localSeedLocked"] = seedLock.IsChecked == true,
                 ["automaticUpscale"] = automatic.IsChecked == true, ["current"] = current?.Id
             };
             File.WriteAllText(SettingsFile, json.ToJsonString());

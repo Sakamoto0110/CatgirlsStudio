@@ -179,11 +179,15 @@ the saved folder is unavailable. The folder is fixed for each submitted
 request or batch. Explicit `--out` paths apply for the session, and `--data`
 keeps the saved preferences and default image folder under that state path.
 
-New images and upscales use the same base name for the PNG in the output
-folder, the JSON in `manifests/`, and the thumbnail in `thumbs/`. Studio
-reads older root-level JSON files in place. On Windows, an existing
-`Manifests` directory also serves as `manifests/`. Wallpaper presets crop to
-2560×1080, 1920×1080, or 1080×1920 on save.
+Studio uses `NoobAI`, `Pony`, `SDXL`, `SD15`, `Illustrious`, `RealisticVision`,
+`Sunburst`, and `Flare` as model folders under the effective output root.
+Folders are reused or created on demand. Originals go directly in the model
+folder and Real-ESRGAN PNGs go in its `upscaled/` folder. Both use the model
+folder's `manifests/` and `thumbs/` directories with matching base names.
+The manifest's `file` path is relative to the model folder. Studio reads older
+root-level files and manifests in place. On Windows, an existing `Manifests`
+directory also serves as `manifests/`. Wallpaper presets crop to 2560×1080,
+1920×1080, or 1080×1920 on save.
 
 ## Optional upscaling
 

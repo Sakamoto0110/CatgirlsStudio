@@ -46,6 +46,15 @@ Implemented and validated offline in the expansion 2.5 worktree.
   directories while retaining access to existing sidecars and asset links.
   See the [checkpoint tasks](TODO.md#automatic-upscaling-and-gallery-workflow).
 
+### Local seed and model folders
+
+- Give the local provider a numeric seed, a dice button and a persistent lock
+  in the quality cell. Record the effective seed per image and make it
+  reusable from the gallery.
+- Store new images by model under the effective output root. Keep each
+  upscale linked to its original across both current and earlier layouts.
+  See the [tasks](TODO.md#local-seed-and-model-folders).
+
 This is the intended division of responsibilities for CatGirlStudio.
 
 ```text

@@ -7,11 +7,13 @@ using System.Text.RegularExpressions;
 namespace CatgirlStudio.App.Studio;
 
 /// <summary>A generated image and its .json (prompt, selection, model, cost...).</summary>
-internal sealed class StoredImage(string id, string path, JsonObject meta)
+internal sealed class StoredImage(string id, string path, JsonObject meta, string outputRoot, string metadataFolder)
 {
     public string Id { get; } = id;
     public string Path { get; } = path;
     public JsonObject Meta { get; } = meta;
+    public string OutputRoot { get; } = outputRoot;
+    public string MetadataFolder { get; } = metadataFolder;
 
     string? S(string key) => Meta[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
     public string Kind => S("kind") ?? "generate";
@@ -24,6 +26,8 @@ internal sealed class StoredImage(string id, string path, JsonObject meta)
     public string? Parent => S("parent");
     public string Prompt => S("prompt") ?? "";
     public bool IsUpscaled => Kind == "upscale";
+    public ulong? LocalSeed => LocalGeneration.IsLocal(Model) && Meta["localGeneration"] is JsonObject local &&
+        local["seed"] is JsonValue value && value.TryGetValue<ulong>(out var seed) ? seed : null;
     /// <summary>A generation whose prompt was edited by hand (not the one the selection builds).</summary>
     public bool HandEdited => Kind is "generate" or "upscale" && Meta["handEdited"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
     public double? CostUsd => Meta["costUsd"] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
@@ -47,6 +51,18 @@ internal sealed partial class ImageStore
 {
     [GeneratedRegex(@"^\d{8}-\d{6}-[\w-]{1,96}$")] private static partial Regex IdRx();
     static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    static readonly IReadOnlyDictionary<string, string> ModelFolders = new Dictionary<string, string>
+    {
+        ["local:noobai"] = "NoobAI",
+        ["local:pony"] = "Pony",
+        ["local:sdxl"] = "SDXL",
+        ["local:sd15"] = "SD15",
+        ["local:illustrious"] = "Illustrious",
+        ["local:realvis"] = "RealisticVision",
+        ["gpt-image-2.6-sunburst"] = "Sunburst",
+        ["gpt-image-2.6-flare"] = "Flare"
+    };
+    const string UpscaledFolder = "upscaled";
     readonly Lock reserve = new();
 
     internal static string LegacyFolder =>
@@ -71,6 +87,20 @@ internal sealed partial class ImageStore
 
     static string ManifestFolder(string folder) => Path.Combine(folder, "manifests");
     static string ThumbFolder(string folder) => Path.Combine(folder, "thumbs");
+    static string ModelFolder(string root, string model) =>
+        ModelFolders.TryGetValue(model, out var name) ? Path.Combine(root, name) : root;
+
+    static IEnumerable<string> LibraryFolders(string root) =>
+        ModelFolders.Values.Select(name => Path.Combine(root, name)).Prepend(root);
+
+    internal static void PrepareOutput(string root, string model)
+    {
+        OutputFolderSettings.Prepare(root, create: false);
+        var folder = ModelFolder(root, model);
+        OutputFolderSettings.Prepare(folder);
+        OutputFolderSettings.Prepare(ManifestFolder(folder));
+        OutputFolderSettings.Prepare(ThumbFolder(folder));
+    }
 
     public StoredImage Save(byte[] png, JsonObject meta, string? prefabId, string? folder = null)
     {
@@ -78,22 +108,29 @@ internal sealed partial class ImageStore
         label = label.Length == 0 ? "img" : label[..Math.Min(40, label.Length)];
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var id = $"{DateTime.Now:yyyyMMdd-HHmmss}-{label}-{suffix}";
-        return Write(folder ?? Folder, id, png, meta);
+        return Write(folder ?? Folder, id, png, meta, upscaled: false);
     }
 
-    StoredImage Write(string folder, string id, byte[] png, JsonObject meta)
+    StoredImage Write(string root, string id, byte[] png, JsonObject meta, bool upscaled)
     {
         var (w, h) = Png.SizeOf(png);
         var thumbnail = Png.Thumbnail(png, 260);
+        var folder = ModelFolder(root, meta["model"]?.GetValue<string>() ?? "");
+        var file = id + ".png";
+        var nestedUpscale = upscaled && !OutputFolderSettings.Same(folder, root);
+        var imageFolder = nestedUpscale ? Path.Combine(folder, UpscaledFolder) : folder;
         StoredImage image;
         lock (reserve)
         {
-            OutputFolderSettings.Prepare(folder, create: false);
-            var path = Path.Combine(folder, id + ".png");
+            if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
+            Directory.CreateDirectory(imageFolder);
+            Directory.CreateDirectory(ManifestFolder(folder));
+            Directory.CreateDirectory(ThumbFolder(folder));
+            var path = Path.Combine(imageFolder, file);
             var manifest = Path.Combine(ManifestFolder(folder), id + ".json");
             var thumb = Path.Combine(ThumbFolder(folder), id + ".png");
             meta["id"] = id;
-            meta["file"] = id + ".png";
+            meta["file"] = nestedUpscale ? $"{UpscaledFolder}/{file}" : file;
             meta["savedSize"] = $"{w}x{h}";
             var suffix = "." + Guid.NewGuid().ToString("N") + ".tmp";
             var pngTemp = path + suffix;
@@ -124,7 +161,7 @@ internal sealed partial class ImageStore
                     if (movedThumb) DeleteIfPresent(thumb);
                 }
             }
-            image = new StoredImage(id, path, meta);
+            image = new StoredImage(id, path, meta, root, folder);
         }
         Saved?.Invoke(image);
         return image;
@@ -140,22 +177,33 @@ internal sealed partial class ImageStore
         ? Output.Lookup(preferredFolder).Select(folder => GetAt(folder, id)).FirstOrDefault(image => image is not null)
         : null;
 
-    internal static StoredImage? GetAt(string folder, string? id) => id is not null && IdRx().IsMatch(id)
-        ? Read(folder, Path.Combine(ManifestFolder(folder), id + ".json"), id) ??
-            Read(folder, Path.Combine(folder, id + ".json"), id)
+    internal static StoredImage? GetAt(string root, string? id) => id is not null && IdRx().IsMatch(id)
+        ? LibraryFolders(root).Select(folder => ReadAt(root, folder, id)).FirstOrDefault(image => image is not null)
         : null;
 
-    static StoredImage? Read(string folder, string jsonPath, string expectedId)
+    static StoredImage? ReadAt(string root, string folder, string id) => IdRx().IsMatch(id)
+        ? Read(root, folder, Path.Combine(ManifestFolder(folder), id + ".json"), id) ??
+            Read(root, folder, Path.Combine(folder, id + ".json"), id)
+        : null;
+
+    static StoredImage? Read(string root, string folder, string jsonPath, string expectedId)
     {
         try
         {
             if (!File.Exists(jsonPath) || JsonNode.Parse(File.ReadAllText(jsonPath)) is not JsonObject meta) return null;
             var file = meta["file"]?.GetValue<string>();
             var id = meta["id"]?.GetValue<string>();
-            if (id is null || !string.Equals(id, expectedId, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(file) ||
-                file != Path.GetFileName(file) || !file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return null;
-            var path = Path.Combine(folder, file);
-            return File.Exists(path) ? new StoredImage(id, path, meta) : null;
+            if (id is null || !string.Equals(id, expectedId, StringComparison.OrdinalIgnoreCase) ||
+                file is null || !file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return null;
+            var imageFolder = folder;
+            if (file.StartsWith(UpscaledFolder + "/", StringComparison.OrdinalIgnoreCase) && meta["kind"]?.GetValue<string>() == "upscale")
+            {
+                file = file[(UpscaledFolder.Length + 1)..];
+                imageFolder = Path.Combine(folder, UpscaledFolder);
+            }
+            if (file != Path.GetFileName(file)) return null;
+            var path = Path.Combine(imageFolder, file);
+            return File.Exists(path) ? new StoredImage(id, path, meta, root, folder) : null;
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
         {
@@ -166,10 +214,12 @@ internal sealed partial class ImageStore
     /// <summary>Newest first.</summary>
     public List<StoredImage> Recent(int limit)
     {
-        var folder = Folder;
-        return ManifestIds(ManifestFolder(folder)).Concat(ManifestIds(folder))
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderDescending(StringComparer.OrdinalIgnoreCase)
-            .Select(id => GetAt(folder, id)).OfType<StoredImage>().Take(limit).ToList();
+        var root = Folder;
+        return LibraryFolders(root).SelectMany(folder => ManifestIds(ManifestFolder(folder)).Concat(ManifestIds(folder))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Select(id => (Folder: folder, Id: id)))
+            .OrderByDescending(entry => entry.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => ReadAt(root, entry.Folder, entry.Id)).OfType<StoredImage>()
+            .DistinctBy(image => image.Id, StringComparer.OrdinalIgnoreCase).Take(limit).ToList();
     }
 
     static IEnumerable<string> ManifestIds(string folder)
@@ -181,12 +231,12 @@ internal sealed partial class ImageStore
     /// <summary>A small PNG in thumbs\, made on first use.</summary>
     public string ThumbPath(StoredImage img)
     {
-        var thumb = Path.Combine(ThumbFolder(img.Folder), img.Id + ".png");
+        var thumb = Path.Combine(ThumbFolder(img.MetadataFolder), img.Id + ".png");
         if (File.Exists(thumb)) return thumb;
         var temp = thumb + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            Directory.CreateDirectory(ThumbFolder(img.Folder));
+            Directory.CreateDirectory(ThumbFolder(img.MetadataFolder));
             File.WriteAllBytes(temp, Png.Thumbnail(File.ReadAllBytes(img.Path), 260));
             File.Move(temp, thumb);
         }
@@ -201,7 +251,7 @@ internal sealed partial class ImageStore
 
     public string? UpscaledPath(StoredImage img, int scale, bool tta)
     {
-        var modern = GetAt(img.Folder, UpscaledId(img, scale, tta));
+        var modern = GetAt(img.OutputRoot, UpscaledId(img, scale, tta));
         if (modern is { IsUpscaled: true } && string.Equals(modern.Parent, img.Id, StringComparison.OrdinalIgnoreCase))
             return modern.Path;
         var path = Path.Combine(img.Folder, UpscaleSuffix(scale, tta), img.FileName);
@@ -225,9 +275,9 @@ internal sealed partial class ImageStore
         meta["upscale"] = new JsonObject { ["scale"] = options.Scale, ["tta"] = options.Tta };
         meta.Remove("usage");
         meta.Remove("requestId");
-        return Write(original.Folder, UpscaledId(original, options.Scale, options.Tta), png, meta).Path;
+        return Write(original.OutputRoot, UpscaledId(original, options.Scale, options.Tta), png, meta, upscaled: true).Path;
     }
 
     internal static StoredImage InputOf(StoredImage image) => !image.IsUpscaled ? image :
-        GetAt(image.Folder, image.Parent) ?? throw new StudioException("A imagem original desta ampliação não está disponível.");
+        GetAt(image.OutputRoot, image.Parent) ?? throw new StudioException("A imagem original desta ampliação não está disponível.");
 }

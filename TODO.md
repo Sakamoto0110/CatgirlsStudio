@@ -4,6 +4,9 @@
 
 Parent [roadmap item](ROADMAP.md#provider-startup-and-responsive-workbench).
 
+- [x] Resolve PowerShell 7 for local startup without a shell-specific PATH
+  and verify the published desktop app with the Microsoft Store installation.
+
 - [x] Move the prompt collapse control into its header and restore the editor
   from a slim clickable rail. Verify width, selection and saved state.
 
@@ -36,3 +39,16 @@ Parent [roadmap item](ROADMAP.md#automatic-upscaling-and-gallery-workflow).
   Keep legacy sidecars readable and originals linked to their upscales.
 - [x] Verify settings, failure recovery, workbench interaction and gallery
   compatibility offline. Publish an isolated Windows x64 Release build.
+
+## Local seed and model folders
+
+Parent [roadmap item](ROADMAP.md#local-seed-and-model-folders).
+
+- [x] Replace the quality cell for the local provider with a numeric seed,
+  a dice button and a persistent lock. Keep the OpenAI quality control.
+- [x] Record the effective local seed per image, including edits and batches,
+  and make it reusable from the gallery.
+- [x] Store new originals and upscales in their model folders. Read the
+  existing layouts in place and retain asset links and shell actions.
+- [x] Verify seed and gallery workflows with simulated providers and render
+  the compact controls offscreen. Publish an isolated Windows x64 Release build.

@@ -137,7 +137,7 @@ internal sealed class BatchQueue(Generation gen)
     void Send(IEnumerable<BatchJob> list, string model, string quality)
     {
         var active = jobs.FirstOrDefault(job => job.State is JobState.Queued or JobState.Running)?.Options;
-        var options = active is null ? gen.CaptureOptions() : active with { Upscale = gen.AutomaticUpscale };
+        var options = gen.CaptureOptions(active?.Folder);
         foreach (var j in list.ToList())
         {
             if (j.State == JobState.Failed && j.Model is { } previous &&

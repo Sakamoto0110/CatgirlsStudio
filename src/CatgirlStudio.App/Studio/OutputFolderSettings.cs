@@ -98,12 +98,8 @@ internal sealed class OutputFolderSettings
         if (create) Directory.CreateDirectory(folder);
         else if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(folder);
         // Opening a short-lived file detects unwritable folders before a request is sent.
-        foreach (var directory in new[] { folder, Path.Combine(folder, "thumbs"), Path.Combine(folder, "manifests") })
-        {
-            Directory.CreateDirectory(directory);
-            using var check = new FileStream(Path.Combine(directory, ".studio-" + Guid.NewGuid().ToString("N") + ".tmp"),
-                FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
-        }
+        using var check = new FileStream(Path.Combine(folder, ".studio-" + Guid.NewGuid().ToString("N") + ".tmp"),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
     }
 
     internal static bool Same(string left, string right) => string.Equals(Normalize(left), Normalize(right), StringComparison.OrdinalIgnoreCase);

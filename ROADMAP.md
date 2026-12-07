@@ -55,6 +55,18 @@ Implemented and validated offline in the expansion 2.5 worktree.
   upscale linked to its original across both current and earlier layouts.
   See the [tasks](TODO.md#local-seed-and-model-folders).
 
+### Desktop interface follow-ups
+
+Planned from the 2026-12-02 interface review. The local branch
+`fix/ui-ux-prints` (`8d29f39`) holds an earlier version for the views that
+expansion 2.5 replaced. Use it as a reference, not as a patch.
+
+- Agree in number for a single failed batch job, and say what a retry does
+  while other jobs are still generating.
+- Let the quick edit and batch prompt text grow to be read whole.
+- Explain an upscale failure beside **Ampliar**, with the tool output on
+  request. See the [tasks](TODO.md#desktop-interface-follow-ups).
+
 This is the intended division of responsibilities for CatGirlStudio.
 
 ```text
@@ -135,6 +147,19 @@ Support masculine characters through the shared character interfaces, with
 applicable hair, wardrobe, body, and prompt options. Reuse the composable
 wardrobe pieces where they fit, and keep the existing feminine options intact.
 
+## Frozen: NPCs and scenes
+
+NPCs and Cenas 2.5 are frozen for now. Their toolbar buttons stay visible and
+disabled, and their code and tests remain. The following work waits until the
+freeze is lifted.
+
+- NPC consistency with live images, in the next section.
+- Show the whole cost of an NPC set beside **Gerar** rather than inside it,
+  as on `fix/ui-ux-prints`.
+- Check the 2.5.2 scene composition against fresh provider images, including
+  the C07 and C10 regressions and the morphology pairs. See the
+  [offline checks](docs/scene-2.5.2.md#offline-checks-and-evidence).
+
 ## NPC consistency with live images
 
 The NPC workflow is in place and tested with simulated images. Next, generate
@@ -156,3 +181,9 @@ and preserve transparency and the connection to the original image.
 Extend release qualification with a desktop smoke test and improve image API
 diagnostics. Review project licensing separately from the Windows preview.
 Group gallery images by character and batch as those features become available.
+
+## History
+
+The [browser prototype](web) preceded the desktop app. It and its tablet and
+phone layouts are kept as history and will not be developed further. The
+2026-12-02 review also changed them on `fix/ui-ux-prints`.

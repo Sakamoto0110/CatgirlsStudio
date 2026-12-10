@@ -1,14 +1,47 @@
 # Catalog guide
 
-The desktop app embeds three files at publish time. Run the catalog checker
-and republish after editing them. The copies in `web/data` belong to the legacy
-browser prototype.
+The desktop app embeds its catalog sources at publish time. Run the catalog
+checker and republish after editing them. The copies in `web/data` belong to
+the legacy browser prototype.
 
 | File | Contents |
 | --- | --- |
 | [data/catalog.json](../data/catalog.json) | Prompt blocks, character and scene variables, shared colors, and patterns |
+| [data/catalogs/1.json](../data/catalogs/1.json) and [data/catalogs/2.json](../data/catalogs/2.json) | Byte-identical legacy workbench sources |
 | [data/prefabs.json](../data/prefabs.json) | Pose cards, pose text, and optional presets |
 | [data/outfits.json](../data/outfits.json) | Outfit modes, garment slots, piece properties, and outfit phrasing |
+
+## Runtime catalog selection
+
+The **Catálogo** selector switches the workbench between v1, v2, and v2.5. Studio
+starts with v2.5 and restores its saved workbench state at launch. Selection and
+lock changes made in a legacy catalog stay in the open session until the
+selection is migrated back to v2.5. Favorites and gallery files use their normal
+storage.
+
+Studio migrates field and option IDs through the destination selection rules.
+It keeps valid choices and custom text, resolves exclusive multi-select slots,
+and uses the destination defaults for new fields or incompatible choices. A
+lock follows a compatible selection. Removed choices and locks stay removed
+on a return trip. Switching regenerates the prompt and clears the manual text
+and quick-edit baseline. A failed load keeps the previous workbench.
+
+During loading and migration, the current workbench stays editable and shows
+which catalog is loading. Studio includes edits made before the switch
+commits. Selecting another version supersedes the pending switch. Selecting
+the active version cancels the switch, and closing the window cancels its
+pending update. A previously started native load may finish in the background.
+
+The v2.5 option uses the pinned CatgirlEngine 2.5.2 dataset and v4 weights.
+Versions v1 and v2 use separate native workbench handles built from their
+original JSON and the shared pose and outfit files. The handles contain the
+source trees needed by native workbench rules. The selector disables v4
+weights with an explanation on these versions. Returning to v2.5 restores the
+user's weight preference. The NPC and scene shortcuts are disabled.
+
+Queued image requests retain their source catalog for prompt adaptation and
+record it in their sidecars. A late result is saved to the gallery, and the
+new catalog keeps its current selection and quick-edit baseline.
 
 ## Prompt templates
 

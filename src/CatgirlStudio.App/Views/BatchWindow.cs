@@ -269,7 +269,16 @@ internal sealed class BatchWindow : Window
 
         // ------------------------------------------------------------ wiring
         queue.Changed += RenderQueue;
-        wb.Changed += () => { if (IsVisible) RenderBuilder(); };
+        var builderCatalogRevision = wb.CatalogRevision;
+        wb.Changed += () =>
+        {
+            if (builderCatalogRevision != wb.CatalogRevision)
+            {
+                builderCatalogRevision = wb.CatalogRevision;
+                picks.Clear();
+            }
+            if (IsVisible) RenderBuilder();
+        };
         studio.CurrentChanged += () => { if (IsVisible) RenderBuilder(); };
         studio.SettingsChanged += () => { if (IsVisible) RenderQueue(); };
         IsVisibleChanged += (_, _) =>
@@ -567,7 +576,8 @@ internal sealed class BatchWindow : Window
         detailTitle.Text = $"{j.Number}.  {j.Label}";
         detailState.Text = BatchTile.StateText(j);
         detailState.Foreground = BatchTile.StateBrush(j);
-        detailMeta.Text = $"{j.Kind}  ·  {wb.Engine.FindPrefab(j.Selection.PrefabId).Name}  ·  {j.Size.Replace('x', '×')}" + studio.JobCostSuffix(j);
+        var engine = j.Catalog?.Engine ?? wb.Engine;
+        detailMeta.Text = $"{j.Kind}  ·  {engine.FindPrefab(j.Selection.PrefabId).Name}  ·  {j.Size.Replace('x', '×')}" + studio.JobCostSuffix(j);
         detailError.Text = j.Error ?? j.UpscaleWarning ?? "";
         detailError.Visibility = detailError.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // an edit request opens with the same "keep everything else" lines; what it changes comes first here

@@ -22,7 +22,12 @@ internal sealed class Workbench
 
     readonly Random random = new();
     readonly bool transient;
-    readonly GraphDice? dice;
+    WorkbenchCatalog activeCatalog;
+    internal WorkbenchCatalog ActiveCatalog => activeCatalog;
+    GraphDice? dice => activeCatalog.Dice;
+    internal bool HasGraphWeights => dice is not null;
+    internal string CatalogVersion => activeCatalog.Version;
+    internal long CatalogRevision { get; private set; }
     long rollRevision;
     bool useWeights;
     string temperature = "normal";
@@ -52,7 +57,7 @@ internal sealed class Workbench
     }
     public string WeightStatus { get; private set; } = "";
 
-    public PromptEngine Engine { get; }
+    public PromptEngine Engine => activeCatalog.Engine;
     internal StudioSelectionBridge SelectionRules => Engine.SelectionRules;
     public Catalog Catalog => Engine.Catalog;
     /// <summary>The outfit rules (data/outfits.json); {{outfit}} comes from here.</summary>
@@ -80,12 +85,98 @@ internal sealed class Workbench
 
     public Workbench(PromptEngine engine, bool transient = false, GraphDice? dice = null)
     {
-        this.dice = dice;
-        Engine = engine;
+        activeCatalog = new(WorkbenchCatalogs.DefaultVersion, engine, dice);
         this.transient = transient;
         Sel = SelectionRules.Defaults();
         if (!transient) Restore();
         Result = engine.Build(Sel);
+    }
+
+    /// <returns>Whether the committed switch replaced a hand-edited prompt.</returns>
+    internal async Task<bool> SwitchCatalogAsync(WorkbenchCatalog target, CancellationToken cancellationToken = default)
+    {
+        while (target.Version != CatalogVersion)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var sourceCatalog = activeCatalog;
+            var revision = rollRevision;
+            var source = Sel.Clone();
+            var sourceLocks = Locks.ToArray();
+            var (selection, locks, result) = await Task.Run(
+                () => PrepareCatalogSwitch(target.Engine, source, sourceLocks, cancellationToken), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(sourceCatalog, activeCatalog)) return false;
+            if (revision != rollRevision || !Locks.SetEquals(sourceLocks)) continue;
+
+            var hadManualPrompt = ManualPrompt is not null;
+            ApplyCatalogSwitch(target, selection, locks, result);
+            return hadManualPrompt;
+        }
+        return false;
+    }
+
+    private static (Selection Selection, string[] Locks, BuildResult Result) PrepareCatalogSwitch(
+        PromptEngine engine, Selection source, string[] sourceLocks, CancellationToken cancellationToken)
+    {
+        var rules = engine.SelectionRules;
+        var stored = rules.ReadLegacy(JsonSerializer.SerializeToElement(source.ToJson()));
+        foreach (var (field, options) in stored.Lists.ToArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (options.Count == 0 && source.Lists.TryGetValue(field, out var previous) && previous.Count > 0)
+            {
+                stored.Lists.Remove(field);
+                continue;
+            }
+            stored.Lists[field] = [];
+            foreach (var option in options) stored = rules.ToggleOption(stored, field, option);
+        }
+        foreach (var field in stored.Custom.Keys.ToArray())
+            if (engine.Catalog.Vars[field] is { Multi: true } or { SceneOnly: true }) stored.Custom.Remove(field);
+        var selection = rules.Restore(stored);
+        var outfitFields = source.Values.Keys.Where(field => field.StartsWith("outfit.", StringComparison.Ordinal)).ToArray();
+        var locks = sourceLocks.Where(key =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var field = key.StartsWith("attributes.", StringComparison.Ordinal) ? key[11..] : key;
+            if (engine.Catalog.Vars.TryGetValue(field, out var definition))
+                return definition.Multi
+                    ? stored.Lists.TryGetValue(field, out var kept) && kept.SequenceEqual(source.Lists.GetValueOrDefault(field) ?? [])
+                    : stored.Values.ContainsKey(field);
+            if (field is "pose" or "prefabId" or "pose.prefabId") return selection.PrefabId == source.PrefabId;
+            var matching = outfitFields.Where(name => rules.IsLocked([key], name)).ToArray();
+            return matching.Length > 0 && matching.All(stored.Values.ContainsKey);
+        }).ToArray();
+        cancellationToken.ThrowIfCancellationRequested();
+        return (selection, locks, engine.Build(selection));
+    }
+
+    private void ApplyCatalogSwitch(WorkbenchCatalog target, Selection selection, string[] locks, BuildResult result)
+    {
+        var previousState = (activeCatalog, Sel, Result, Baseline, ManualPrompt, manualBase, WeightStatus, CatalogRevision);
+        var previousLocks = Locks.ToArray();
+        activeCatalog = target;
+        Sel = selection;
+        Result = result;
+        Locks.Clear();
+        Locks.UnionWith(locks);
+        Baseline = null;
+        DropManual();
+        WeightStatus = "";
+        CatalogRevision++;
+        try
+        {
+            NotifyRollInputChanged();
+        }
+        catch
+        {
+            (activeCatalog, Sel, Result, Baseline, ManualPrompt, manualBase, WeightStatus, CatalogRevision) = previousState;
+            Locks.Clear();
+            Locks.UnionWith(previousLocks);
+            Changed?.Invoke();
+            throw;
+        }
+        Save();
     }
 
     internal void LoadSceneEditor(Selection selection, IEnumerable<string> locks)
@@ -240,9 +331,10 @@ internal sealed class Workbench
         var locks = Locks.ToArray();
         var useGraphWeights = UseGraphWeights;
         var mode = temperature;
+        var startedCatalog = activeCatalog;
         var scratch = await Task.Run(() =>
         {
-            var work = new Workbench(Engine, transient: true, dice: dice)
+            var work = new Workbench(startedCatalog.Engine, transient: true, dice: startedCatalog.Dice)
             {
                 Sel = selection, useWeights = useGraphWeights, temperature = mode
             };
@@ -310,7 +402,8 @@ internal sealed class Workbench
 
     /// <summary>A saved selection (favorite, image) filled in the way loading it fills the fields.
     /// Nothing on screen changes.</summary>
-    public Selection Resolve(Selection s) => SelectionRules.Resolve(Sel, s);
+    public Selection Resolve(Selection s) =>
+        SelectionRules.Resolve(Sel, SelectionRules.ReadLegacy(JsonSerializer.SerializeToElement(s.ToJson())));
 
     /// <summary>The current selection becomes the base the quick edit compares against.</summary>
     public void MarkSent() => SetBaseline(Sel);
@@ -391,7 +484,7 @@ internal sealed class Workbench
 
     void Save()
     {
-        if (transient) return;
+        if (transient || CatalogVersion != WorkbenchCatalogs.DefaultVersion) return;
         var state = new JsonObject
         {
             ["useGraphWeights"] = UseGraphWeights,

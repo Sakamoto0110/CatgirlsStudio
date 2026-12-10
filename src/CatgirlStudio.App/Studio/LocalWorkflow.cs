@@ -22,7 +22,8 @@ internal static class LocalWorkflow
         var count = request.Scene is null ? 1 : SceneDraft.Parse(request.Scene.Document).ActiveCharacterIds.Count;
         // A generated, referenced or edited image describes its whole selection field by field; an edit's
         // "change only..." text means nothing to a diffusion model, which redraws the target from the input.
-        var fields = request.Scene is null && !request.HandEdited ? Engine?.Fields(request.Selection) : null;
+        var fields = request.Scene is null && !request.HandEdited
+            ? (request.Catalog?.Engine ?? Engine)?.Fields(request.Selection) : null;
         var adapted = PromptAdapters.Select(PromptImageProvider.ComfyUi, key)(
             new PromptAdapterInput(text, request.HandEdited ? text : null, count, Fields: fields));
         var (positive, negative) = (adapted.Positive, adapted.Negative ?? "");

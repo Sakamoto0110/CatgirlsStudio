@@ -30,10 +30,12 @@ internal static class AppPaths
 ///   --fake --weighted-scene-report FILE --weighted-pilot FILE    test weighted scene authoring without showing a window
 ///   --layout-report FILE                 render and exercise the workbench offscreen with disposable state
 ///   --workflow-report FILE               verify upscaling, output folders and toolbar interaction offscreen
+///   --catalog-report FILE                verify all runtime catalog switches offscreen with simulation
 /// </summary>
 public partial class App : Application
 {
     private PackagedCatgirlEngine? catgirlEngine;
+    private WorkbenchCatalogs? workbenchCatalogs;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -97,7 +99,27 @@ public partial class App : Application
             return;
         }
 
-        var dice = new GraphDice(composer, catgirlEngine.Weighted, Resource("weights-v4.json"));
+        GraphDice? dice = null;
+        try { dice = new GraphDice(composer, catgirlEngine.Weighted, Resource("weights-v4.json")); }
+        catch (Exception error) when (error is InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            System.Diagnostics.Trace.TraceWarning("Workbench weights are unavailable: {0}", error.Message);
+        }
+        var currentCatalog = new WorkbenchCatalog(WorkbenchCatalogs.DefaultVersion, engine, dice);
+        workbenchCatalogs = new(currentCatalog, catgirlEngine.Identity.Library,
+            files["outfits.json"], files["prefabs.json"], Resource);
+        if (Arg(args, "--catalog-report") is { } catalogReport)
+        {
+            if (!SimulationRequested(args) || Arg(args, "--data") is null || output is null || File.Exists(catalogReport))
+                throw new ArgumentException("A catalog report requires --simulate, --data, --out and a new report path.");
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Dispatcher.InvokeAsync(async () => Shutdown(await CatalogSwitchSelfTest.Run(catalogReport,
+                selected => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer,
+                    catgirlEngine.Weighted, selected), workbenchCatalogs, store, Resource,
+                load => new WorkbenchCatalogs(currentCatalog,
+                    catgirlEngine.Identity.Library, files["outfits.json"], files["prefabs.json"], load))));
+            return;
+        }
         if (Arg(args, "--workflow-report") is { } workflowReport)
         {
             if (Arg(args, "--data") is null || output is null || File.Exists(workflowReport) ||
@@ -105,7 +127,7 @@ public partial class App : Application
                 throw new ArgumentException("A workflow report requires fresh --data, --out and report paths.");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(async () =>
-                Shutdown(await StudioWorkflowSelfTest.Run(workflowReport, engine, dice, store, composer, catgirlEngine.Weighted)));
+                Shutdown(await StudioWorkflowSelfTest.Run(workflowReport, engine, RequireWeights(), store, composer, catgirlEngine.Weighted)));
             return;
         }
         if (Arg(args, "--layout-report") is { } layoutReport)
@@ -114,7 +136,8 @@ public partial class App : Application
                 throw new ArgumentException("A layout report requires --data, --out and a new report path.");
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(() => Shutdown(WorkbenchLayoutTest.Run(layoutReport,
-                () => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer, catgirlEngine.Weighted))));
+                () => new MainWindow(new Workbench(engine, transient: true, dice: dice), api, store, composer,
+                    catgirlEngine.Weighted, workbenchCatalogs))));
             return;
         }
         if (checkpointReport is { } reportPath)
@@ -125,12 +148,13 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(async () =>
             {
-                var result = await CheckpointTest.Run(reportPath, engine, dice, store, composer, catgirlEngine.Weighted, localEnabled);
+                var result = await CheckpointTest.Run(reportPath, engine, RequireWeights(), store, composer, catgirlEngine.Weighted, localEnabled);
                 Shutdown(result);
             });
             return;
         }
-        var window = new MainWindow(new Workbench(engine, dice: dice), api, store, composer, catgirlEngine.Weighted);
+        var window = new MainWindow(new Workbench(engine, dice: dice), api, store, composer,
+            catgirlEngine.Weighted, workbenchCatalogs);
         MainWindow = window;
         // the batch window only hides when closed, so the app ends with the main window
         ShutdownMode = ShutdownMode.OnMainWindowClose;
@@ -144,6 +168,8 @@ public partial class App : Application
         if (args.Contains("--scenes"))
             window.ContentRendered += (_, _) => window.ShowScenes();
         window.Show();
+
+        GraphDice RequireWeights() => dice ?? throw new InvalidDataException("This report requires compatible v4 weights.");
     }
 
     static bool SimulationRequested(string[] args) => args.Contains("--simulate") || args.Contains("--fake");
@@ -159,6 +185,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         LocalGeneration.Shutdown();
+        workbenchCatalogs?.Dispose();
         catgirlEngine?.Dispose();
         base.OnExit(e);
     }

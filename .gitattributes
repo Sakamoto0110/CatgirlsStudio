@@ -1,2 +1,4 @@
 # Both consumers use byte-identical catalog snapshots, including on Windows.
 /data/*.json text eol=lf
+# Preserve the verified legacy snapshots with their original line endings.
+/data/catalogs/*.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

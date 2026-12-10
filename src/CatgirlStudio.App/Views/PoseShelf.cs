@@ -15,6 +15,7 @@ internal sealed class PoseShelf : UserControl
     readonly ListBox list = new();
     readonly TextBlock count = Ui.Text("", "Small", new Thickness(10, 6, 0, 0));
     string category = All;
+    Catalog? shownCatalog;
     bool syncing;
 
     public PoseShelf(Workbench wb)
@@ -27,19 +28,6 @@ internal sealed class PoseShelf : UserControl
         var head = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         head.Children.Add(Ui.Text("Poses", "H2"));
         head.Children.Add(count);
-
-        foreach (var c in new[] { All }.Concat(wb.Catalog.Categories))
-        {
-            var chip = Ui.Chip(c);
-            chip.IsChecked = c == All;
-            chip.Click += (_, _) =>
-            {
-                category = c;
-                foreach (ToggleButton x in cats.Children) x.IsChecked = (string)x.Content == c;
-                Fill();
-            };
-            cats.Children.Add(chip);
-        }
 
         search.TextChanged += (_, _) => Fill();
         list.SelectionChanged += (_, _) =>
@@ -61,7 +49,32 @@ internal sealed class PoseShelf : UserControl
         }
         Content = grid;
 
-        wb.Changed += SyncSelection;
+        wb.Changed += SyncCatalog;
+        SyncCatalog();
+    }
+
+    void SyncCatalog()
+    {
+        if (ReferenceEquals(shownCatalog, wb.Catalog))
+        {
+            SyncSelection();
+            return;
+        }
+        shownCatalog = wb.Catalog;
+        if (!shownCatalog.Categories.Contains(category)) category = All;
+        cats.Children.Clear();
+        foreach (var c in new[] { All }.Concat(shownCatalog.Categories))
+        {
+            var chip = Ui.Chip(c);
+            chip.IsChecked = c == category;
+            chip.Click += (_, _) =>
+            {
+                category = c;
+                foreach (ToggleButton x in cats.Children) x.IsChecked = (string)x.Content == c;
+                Fill();
+            };
+            cats.Children.Add(chip);
+        }
         Fill();
     }
 

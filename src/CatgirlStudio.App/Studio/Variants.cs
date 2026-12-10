@@ -84,12 +84,14 @@ internal static class Variants
             var sel = step.Selection;
             if (step.Method == NpcImage.New)
             {
-                jobs.Add(new BatchJob { Axis = axis, Kind = name, Label = opt.Label, Selection = sel, Prompt = wb.Engine.Build(sel).Text });
+                jobs.Add(new BatchJob { Axis = axis, Kind = name, Label = opt.Label, Selection = sel,
+                    Prompt = wb.Engine.Build(sel).Text, Catalog = wb.ActiveCatalog });
                 continue;
             }
             var request = wb.Engine.EditRequest(from!, sel);
             if (request.Text.Length == 0) { skipped++; continue; }
-            jobs.Add(new BatchJob { Axis = axis, Kind = name + " · ajuste", Label = opt.Label, Selection = sel, Prompt = request.Text, Source = source });
+            jobs.Add(new BatchJob { Axis = axis, Kind = name + " · ajuste", Label = opt.Label, Selection = sel,
+                Prompt = request.Text, Source = source, Catalog = wb.ActiveCatalog });
         }
         return new VariantPlan(jobs, skipped);
     }
@@ -103,13 +105,14 @@ internal static class Variants
             return new VariantPlan([new BatchJob
             {
                 Axis = AsShown, Kind = "Como está na tela", Label = wb.Prefab.Name, Selection = sel,
-                Prompt = wb.PromptText, HandEdited = wb.ManualPrompt is not null
+                Prompt = wb.PromptText, HandEdited = wb.ManualPrompt is not null, Catalog = wb.ActiveCatalog
             }], 0);
         var from = SourceSelection(wb, source);
         var request = from is null ? "" : wb.Engine.EditRequest(from, sel).Text;
         return request.Length == 0
             ? new VariantPlan([], 1)
-            : new VariantPlan([new BatchJob { Axis = AsShown, Kind = "Ajuste da tela", Label = wb.Prefab.Name, Selection = sel, Prompt = request, Source = source }], 0);
+            : new VariantPlan([new BatchJob { Axis = AsShown, Kind = "Ajuste da tela", Label = wb.Prefab.Name,
+                Selection = sel, Prompt = request, Source = source, Catalog = wb.ActiveCatalog }], 0);
     }
 
     /// <summary>The same prompt n times, for different takes of one setup.</summary>
@@ -117,7 +120,7 @@ internal static class Variants
         Enumerable.Range(1, n).Select(i => new BatchJob
         {
             Axis = Repeat, Kind = $"Cópia {i} de {n}", Label = wb.Prefab.Name, Selection = wb.Sel.Clone(),
-            Prompt = wb.PromptText, HandEdited = wb.ManualPrompt is not null
+            Prompt = wb.PromptText, HandEdited = wb.ManualPrompt is not null, Catalog = wb.ActiveCatalog
         }).ToList();
 
     /// <summary>The fields an image was made with, filled in the way picking it fills them; null

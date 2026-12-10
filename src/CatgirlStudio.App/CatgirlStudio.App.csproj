@@ -31,6 +31,8 @@
       The catalog ships inside the executable (single-file publish has no loose files).
     -->
     <EmbeddedResource Include="..\..\data\catalog.json" LogicalName="CatgirlStudio.catalog.json" />
+    <EmbeddedResource Include="..\..\data\catalogs\1.json;..\..\data\catalogs\2.json"
+                      LogicalName="CatgirlStudio.catalogs.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\..\data\prefabs.json" LogicalName="CatgirlStudio.prefabs.json" />
     <EmbeddedResource Include="..\..\data\outfits.json" LogicalName="CatgirlStudio.outfits.json" />
     <EmbeddedResource Include="..\..\data\scene25.json" LogicalName="CatgirlStudio.scene25.json" />

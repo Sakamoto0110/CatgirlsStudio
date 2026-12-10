@@ -22,6 +22,8 @@ internal sealed partial class MainWindow : Window
     internal StudioPanel Studio { get; }
     internal CharacterSheet Sheet { get; }
     internal PromptPanel Prompt { get; }
+    internal ComboBox CatalogPicker { get; }
+    internal Task CatalogSwitchCompletion { get; private set; } = Task.CompletedTask;
     /// <summary>The saved NPCs, and the queue their sets are made in.</summary>
     internal NpcBook Npcs { get; }
     internal BatchQueue NpcQueue { get; }
@@ -30,7 +32,8 @@ internal sealed partial class MainWindow : Window
     readonly SceneComposer scenes;
     readonly StudioWeightedSelection weighted;
 
-    public MainWindow(Workbench wb, IImageApi api, ImageStore store, SceneComposer scenes, StudioWeightedSelection weighted)
+    public MainWindow(Workbench wb, IImageApi api, ImageStore store, SceneComposer scenes,
+        StudioWeightedSelection weighted, WorkbenchCatalogs? catalogs = null)
     {
         this.wb = wb;
         this.scenes = scenes;
@@ -76,10 +79,15 @@ internal sealed partial class MainWindow : Window
         var rollPose = Ui.Button("Pose aleatória");
         bool rolling = false;
         bool closeAfterRoll = false;
+        bool syncingCatalogPicker = false;
+        CancellationTokenSource? catalogSwitch = null;
+        string? pendingCatalog = null;
+        string? catalogError = null;
         async Task Roll(bool pose)
         {
             if (rolling) return;
             rolling = true;
+            var catalogRevision = wb.CatalogRevision;
             rollFields.IsEnabled = rollPose.IsEnabled = false;
             RefreshRollSettings();
             string? feedback = null;
@@ -94,7 +102,9 @@ internal sealed partial class MainWindow : Window
                 rolling = false;
                 rollFields.IsEnabled = rollPose.IsEnabled = true;
                 RefreshRollSettings();
-                if (feedback is not null) weightStatus.ToolTip = weightStatus.Text = feedback;
+                if (feedback is not null && wb.CatalogRevision == catalogRevision &&
+                    pendingCatalog is null && catalogError is null)
+                    weightStatus.ToolTip = weightStatus.Text = feedback;
                 if (closeAfterRoll)
                 {
                     closeAfterRoll = false;
@@ -106,8 +116,16 @@ internal sealed partial class MainWindow : Window
         top.Children.Add(actions);
 
         var rollSettings = new DockPanel { Margin = new Thickness(26, 0, 26, 8), LastChildFill = true };
+        CatalogPicker = Ui.Combo(WorkbenchCatalogs.Versions.Cast<object>(), item => $"v{item}");
+        CatalogPicker.MinWidth = 72;
+        CatalogPicker.Margin = new Thickness(6, 0, 12, 0);
+        CatalogPicker.IsEnabled = catalogs is not null;
+        CatalogPicker.ToolTip = "Troca o catálogo da ficha durante esta sessão.";
+        AutomationProperties.SetName(CatalogPicker, "Catálogo");
+        var catalogLabel = Ui.Text("Catálogo", "Small");
+        catalogLabel.VerticalAlignment = VerticalAlignment.Center;
         var useWeights = Ui.Chip("Usar pesos v4");
-        useWeights.ToolTip = "Usa as preferências v4 do grafo ao sortear campos e poses desta bancada.";
+        useWeights.Margin = new Thickness(0);
         var temperatures = new Dictionary<string, string>
             { ["low"] = "Baixa", ["normal"] = "Normal", ["high"] = "Alta", ["chaos"] = "Caos" };
         var temperature = Ui.Combo(temperatures.Cast<object>(), option => ((KeyValuePair<string, string>)option).Value);
@@ -123,7 +141,7 @@ internal sealed partial class MainWindow : Window
         weightStatus.VerticalAlignment = VerticalAlignment.Center;
         weightStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetLiveSetting(weightStatus, AutomationLiveSetting.Polite);
-        foreach (var control in new FrameworkElement[] { useWeights, temperature })
+        foreach (var control in new FrameworkElement[] { catalogLabel, CatalogPicker, useWeights, temperature })
         {
             DockPanel.SetDock(control, Dock.Left);
             rollSettings.Children.Add(control);
@@ -131,11 +149,18 @@ internal sealed partial class MainWindow : Window
         rollSettings.Children.Add(weightStatus);
         void RefreshRollSettings()
         {
+            useWeights.IsEnabled = wb.HasGraphWeights;
             useWeights.IsChecked = wb.UseGraphWeights;
+            useWeights.ToolTip = wb.HasGraphWeights
+                ? "Usa as preferências v4 do grafo ao sortear campos e poses desta bancada."
+                : "Pesos v4 indisponíveis · incompatíveis com este catálogo.";
+            ToolTipService.SetShowOnDisabled(useWeights, true);
             temperature.IsEnabled = wb.UseGraphWeights;
             Ui.Select(temperature, item => item is KeyValuePair<string, string> value && value.Key == wb.WeightTemperature);
-            weightStatus.Text = rolling ? "Sorteando…" :
-                wb.WeightStatus.Length > 0 ? wb.WeightStatus : wb.UseGraphWeights ? "Pesos v4 ativos" : "Sorteio padrão";
+            weightStatus.Text = catalogError ?? (pendingCatalog is not null ? $"Carregando catálogo v{pendingCatalog}…" :
+                rolling ? "Sorteando…" :
+                !wb.HasGraphWeights ? "Pesos v4 indisponíveis · incompatíveis com este catálogo" :
+                wb.WeightStatus.Length > 0 ? wb.WeightStatus : wb.UseGraphWeights ? "Pesos v4 ativos" : "Sorteio padrão");
             weightStatus.ToolTip = weightStatus.Text;
         }
         useWeights.Click += (_, _) =>
@@ -153,7 +178,64 @@ internal sealed partial class MainWindow : Window
 
         var prompt = Prompt = new PromptPanel(wb);
         Studio = new StudioPanel(wb, api, store, prompt);
-        Closed += (_, _) => Studio.Gen.Upscaling.Stop();
+        Ui.Select(CatalogPicker, item => Equals(item, wb.CatalogVersion));
+        CatalogPicker.SelectionChanged += (_, _) =>
+        {
+            if (syncingCatalogPicker || catalogs is null ||
+                CatalogPicker.SelectedItem is not ComboBoxItem { Tag: string version }) return;
+            CatalogSwitchCompletion = ChangeCatalog(version, catalogs);
+        };
+        async Task ChangeCatalog(string version, WorkbenchCatalogs available)
+        {
+            CancelCatalogSwitch();
+            catalogError = null;
+            if (version == wb.CatalogVersion)
+            {
+                RefreshRollSettings();
+                return;
+            }
+
+            using var request = new CancellationTokenSource();
+            catalogSwitch = request;
+            pendingCatalog = version;
+            RefreshRollSettings();
+            try
+            {
+                var target = await available.LoadAsync(version, request.Token);
+                var replacedPrompt = await wb.SwitchCatalogAsync(target, request.Token);
+                if (replacedPrompt) prompt.Say("O novo catálogo gerou um prompt a partir da ficha.");
+            }
+            catch (Exception error)
+            {
+                if (request.IsCancellationRequested) return;
+                syncingCatalogPicker = true;
+                try { Ui.Select(CatalogPicker, item => Equals(item, wb.CatalogVersion)); }
+                finally { syncingCatalogPicker = false; }
+                catalogError = $"Falha ao carregar o catálogo v{version}. {error.Message}";
+                prompt.Say("A ficha anterior foi mantida.");
+            }
+            finally
+            {
+                if (ReferenceEquals(catalogSwitch, request))
+                {
+                    catalogSwitch = null;
+                    pendingCatalog = null;
+                    RefreshRollSettings();
+                }
+            }
+        }
+        void CancelCatalogSwitch()
+        {
+            var previous = catalogSwitch;
+            catalogSwitch = null;
+            pendingCatalog = null;
+            previous?.Cancel();
+        }
+        Closed += (_, _) =>
+        {
+            CancelCatalogSwitch();
+            Studio.Gen.Upscaling.Stop();
+        };
         Npcs = new NpcBook(wb.Engine);
         NpcQueue = new BatchQueue(Studio.Gen);
 

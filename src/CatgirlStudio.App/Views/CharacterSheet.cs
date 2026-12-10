@@ -34,6 +34,7 @@ internal sealed class CharacterSheet : UserControl
     readonly ColumnDefinition gap = new() { Width = new GridLength(0) }, rightColumn = new() { Width = new GridLength(0) };
     readonly List<(string Group, TextBlock Legend, List<UIElement> Rows)> groups = [];
     List<string> shown = [];
+    Catalog? shownCatalog;
     readonly List<ISyncView> rows = [];
     bool twoBlocks;
 
@@ -99,7 +100,7 @@ internal sealed class CharacterSheet : UserControl
             desired.Add("#" + group);
             desired.AddRange(names);
         }
-        if (desired.SequenceEqual(shown))
+        if (ReferenceEquals(shownCatalog, wb.Catalog) && desired.SequenceEqual(shown))
         {
             foreach (var r in rows) r.Sync();
             return;
@@ -120,6 +121,7 @@ internal sealed class CharacterSheet : UserControl
             groups[^1].Rows.Add((UIElement)row);
         }
         shown = desired;
+        shownCatalog = wb.Catalog;
         Place();
     }
 

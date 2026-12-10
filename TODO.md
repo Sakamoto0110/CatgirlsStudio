@@ -1,5 +1,24 @@
 # Catgirl Studio tasks
 
+## Runtime catalog switching
+
+Parent [roadmap item](ROADMAP.md#runtime-catalog-switching).
+
+- [x] Embed the two verified legacy sources and retain the current 2.5 package
+  as the default. Use a native workbench handle per catalog and bind v4 weights
+  to the pinned 2.5.2 graph.
+- [x] Add a workbench selector, migrate the selection and locks by ID, rebuild
+  the controls and prompt, and keep the previous session on load failure.
+- [x] Invalidate previous-catalog rolls and keep pending image requests bound
+  to their original prompt engine.
+- [x] Load the native catalog and prepare the migration in the background.
+  Exercise superseded loads, cancellation, edits during migration, and closure
+  with work still pending.
+- [x] Validate all six transitions, round trips, restrictions, weight
+  compatibility, rollback, and the offline Windows x64 Release workbench.
+  The packaged executable passed the catalog, layout, workflow, and checkpoint
+  reports in simulation. CatalogCheck reported zero problems.
+
 ## Provider startup and responsive workbench
 
 Parent [roadmap item](ROADMAP.md#provider-startup-and-responsive-workbench).

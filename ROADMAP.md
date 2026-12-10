@@ -5,6 +5,22 @@ are open. **Consistent NPCs** remain a key product goal.
 
 ## Planned responsibilities
 
+### Runtime catalog switching
+
+Implemented and validated in the local Windows x64 Release package.
+
+- Let users move between the original v1, v2, and v2.5 workbench catalogs in one
+  window. Start each launch with the existing v2.5 experience.
+- Keep compatible selections and locks by ID. Fill new or incompatible
+  selections with destination defaults, rerender the prompt, and commit the
+  switch only after loading and migration succeed.
+- Prepare the destination off the UI thread. Apply the latest requested
+  version using the latest selections and locks from the editing session.
+- Use native workbench rules for all three catalogs and enable v4 weights only
+  on the compatible 2.5.2 graph. Keep the NPC and scene shortcuts disabled.
+- Qualify all six forward and backward transitions and the existing workbench
+  using offline Release builds. See the [tasks](TODO.md#runtime-catalog-switching).
+
 ### Studio checkpoint
 
 - [x] Add an opt-in switch for general v4 graph weights on the workbench.

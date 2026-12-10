@@ -447,7 +447,7 @@ internal sealed class StudioPanel : UserControl
     {
         if (!generate.IsEnabled) return;
         var request = Generation.New(wb.Sel.Clone(), wb.PromptText, Model, Quality, int.Parse(Chosen(count)), wb.ManualPrompt is not null);
-        await Run("Gerando", request, gen.CaptureOptions());
+        await Run("Gerando", request with { Catalog = wb.ActiveCatalog }, gen.CaptureOptions(), wb.CatalogRevision);
     }
 
     internal async Task ApplyEdit()
@@ -459,13 +459,19 @@ internal sealed class StudioPanel : UserControl
         var req = promptPanel.EditText;
         if (req.Length == 0) { Say("Nada mudou desde esta imagem: troque alguma opção primeiro.", error: true); return; }
         var options = gen.CaptureOptions();
-        try { await Run("Ajustando", await Generation.EditOf(source, req, wb.Sel.Clone(), Model, Quality), options); }
+        var catalog = wb.ActiveCatalog;
+        var catalogRevision = wb.CatalogRevision;
+        try
+        {
+            var request = await Generation.EditOf(source, req, wb.Sel.Clone(), Model, Quality);
+            await Run("Ajustando", request with { Catalog = catalog }, options, catalogRevision);
+        }
         catch (StudioException e) { Say(e.Message, error: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { Say("Não deu para ler a imagem: " + e.Message, error: true); }
     }
 
-    async Task Run(string label, ImageRequest request, GenerationOptions options)
+    async Task Run(string label, ImageRequest request, GenerationOptions options, long catalogRevision)
     {
         ShowUpscaleWarning("");
         busy = true;
@@ -484,7 +490,7 @@ internal sealed class StudioPanel : UserControl
         {
             var outcome = await gen.Run(request, options); // the gallery reloads as each image is saved
             var activeFolder = OutputFolderSettings.Same(options.Folder, store.Folder);
-            if (activeFolder)
+            if (activeFolder && wb.CatalogRevision == catalogRevision)
             {
                 SetCurrent(outcome.Images[0]);
                 wb.SetBaseline(request.Selection);

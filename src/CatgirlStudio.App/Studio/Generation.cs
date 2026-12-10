@@ -17,7 +17,7 @@ internal sealed record NpcTag(string Id, string Name, string Label);
 internal sealed record ImageRequest(
     string Endpoint, JsonObject Body, string Kind, Selection Selection,
     string? Parent = null, (int W, int H)? Crop = null, bool HandEdited = false, BatchTag? Batch = null, NpcTag? Npc = null,
-    SceneComposition? Scene = null, int? Seed = null);
+    SceneComposition? Scene = null, int? Seed = null, WorkbenchCatalog? Catalog = null);
 
 /// <summary>The images a request saved, and what the API reported they cost together.</summary>
 internal sealed record ImageOutcome(IReadOnlyList<StoredImage> Images, double? Cost, string? UpscaleWarning = null);
@@ -181,6 +181,7 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
                 meta["originalImageSha256"] = Convert.ToHexStringLower(SHA256.HashData(png));
                 meta["imageSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes));
             }
+            if (r.Catalog is { } catalog) meta["catalogVersion"] = catalog.Version;
             saved.Add(store.Save(bytes, meta, r.Selection.PrefabId, options.Folder));
         }
         string? warning = null;

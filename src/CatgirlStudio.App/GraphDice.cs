@@ -21,7 +21,8 @@ internal sealed class GraphDice
         this.composer = composer;
         this.weighted = weighted;
         table = JsonSerializer.Deserialize<Table>(checkpoint, SceneDraft.Json) ?? throw new InvalidDataException("Missing weight table.");
-        if (table.CatalogRef != composer.CatalogRef || table.Edges.Length != 2394 ||
+        if (table.CatalogRef != composer.CatalogRef || table.Fields is null || !table.Fields.ContainsKey("prefabs.selection") ||
+            table.Edges is not { Length: 2394 } ||
             table.Edges.Any(e => !double.IsFinite(e.Weight) || Math.Abs(e.Weight) > 1) ||
             table.Edges.DistinctBy(e => (e.Scope, e.From, e.To)).Count() != table.Edges.Length)
             throw new InvalidDataException("Invalid workbench weight checkpoint.");

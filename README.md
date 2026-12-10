@@ -77,6 +77,11 @@ configuration step and keeps the prompt editor and copy action available.
    generation prompt. Change the fields and review **Ajuste rápido** before
    applying the edit to the selected image. Favorites save reusable setups.
 
+Use **Catálogo** to switch among v1, v2, and v2.5 during the session. Studio keeps
+compatible choices and locks, then builds a fresh prompt. The app starts in
+v2.5, where the v4 weights are available. See the
+[catalog guide](docs/catalog.md#runtime-catalog-selection).
+
 **Sortear campos** and **Pose aleatória** leave the workbench available while
 they run. A selection, field, lock or roll setting changed during the roll
 supersedes the pending result. The **NPCs** and **Cenas 2.5** toolbar shortcuts

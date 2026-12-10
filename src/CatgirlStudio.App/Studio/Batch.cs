@@ -30,6 +30,7 @@ internal sealed class BatchJob
     public SceneComposition? Scene { get; init; }
     public int? Seed { get; init; }
     public bool HandEdited { get; init; }
+    internal WorkbenchCatalog? Catalog { get; init; }
     /// <summary>The image this job edits (or, with <see cref="UsesReference"/>, attaches as the
     /// character reference); null for a new image.</summary>
     public StoredImage? Source { get; init; }
@@ -176,7 +177,7 @@ internal sealed class BatchQueue(Generation gen)
                     ? await Generation.FromReference(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)
                     : await Generation.EditOf(source, job.Prompt, job.Selection, job.Model!, job.Quality!, tag, job.Npc)
                 : Generation.New(job.Selection, job.Prompt, job.Model!, job.Quality!, 1, job.HandEdited, tag, job.Npc);
-            var outcome = await gen.Run(request, job.Options!);
+            var outcome = await gen.Run(request with { Catalog = job.Catalog }, job.Options!);
             job.Image = outcome.Images[0];
             job.Cost = outcome.Cost;
             job.UpscaleWarning = outcome.UpscaleWarning;

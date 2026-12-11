@@ -619,7 +619,7 @@ internal sealed class BatchWindow : Window
             running = queue.Count(JobState.Running), done = queue.Count(JobState.Done), failed = queue.Count(JobState.Failed);
         var fake = studio.Fake;
         var settings = studio.SettingsSummary;
-        var spent = !studio.IsLocal && queue.Spent > 0 ? $"  ·  gasto {Pricing.Money(queue.Spent, fake)}" : "";
+        var spent = queue.Spent > 0 ? $"  ·  gasto {Pricing.Money(queue.Spent, fake)}" : "";
 
         if (total == 0)
         {
@@ -656,7 +656,7 @@ internal sealed class BatchWindow : Window
             ToolTipService.SetShowOnDisabled(run, true);
             runAction = () =>
             {
-                if (!fake && !studio.IsLocal && toSend.Count >= 5 && MessageBox.Show(this,
+                if (!fake && toSend.Count >= 5 && MessageBox.Show(this,
                         $"Gerar {toSend.Count} imagens com {settings}?\n\nCusto estimado{cost}.",
                         "Gerar lote", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 queue.Start(studio.Model, studio.Quality);

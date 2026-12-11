@@ -28,13 +28,9 @@ internal sealed class StudioPanel : UserControl
     readonly Generation gen;
     readonly PromptPanel promptPanel;
     readonly Action<ProcessStartInfo>? openShell;
-    readonly ComboBox provider, cloudModel, localModel, quality, count;
-    readonly FrameworkElement qualityCell, seedCell;
+    readonly ComboBox cloudModel, quality, count;
+    readonly FrameworkElement qualityCell;
     readonly Grid generationRow;
-    readonly TextBox seedInput;
-    readonly ToggleButton seedLock;
-    readonly Button reuseSeed;
-    ulong lastSeed = LocalGeneration.RandomSeed();
     readonly Button generate, batchButton;
     readonly Button openImage, outputButton;
     readonly MenuItem resetOutput;
@@ -66,14 +62,11 @@ internal sealed class StudioPanel : UserControl
     internal string Message => message.Text;
     internal Generation Gen => gen;
     internal BatchQueue Batch { get; }
-    internal bool IsLocal => Chosen(provider) == "local";
-    internal string Model => Chosen(IsLocal ? localModel : cloudModel);
-    internal string Quality => IsLocal ? "local" : Chosen(quality);
+    internal string Model => Chosen(cloudModel);
+    internal string Quality => Chosen(quality);
     internal bool Fake => api.Fake;
-    internal bool Simulated => IsLocal ? !LocalGeneration.Enabled : Fake;
-    internal string SettingsSummary => IsLocal
-        ? Model.Length > 0 ? $"GPU local · {ModelName(Model)}" : "GPU local"
-        : $"OpenAI · {ModelName(Model)} · {QualityName(Quality)}";
+    internal bool Simulated => Fake;
+    internal string SettingsSummary => $"OpenAI · {ModelName(Model)} · {QualityName(Quality)}";
     /// <summary>The image shown changed.</summary>
     internal event Action? CurrentChanged;
     /// <summary>The provider options changed.</summary>
@@ -90,53 +83,18 @@ internal sealed class StudioPanel : UserControl
         gen = new Generation(api, store, upscaling);
         Batch = new BatchQueue(gen);
 
-        provider = ModelCombo(new Dictionary<string, string> { ["openai"] = "OpenAI", ["local"] = "GPU local" });
         cloudModel = ModelCombo(Pricing.Models);
-        localModel = ModelCombo(LocalGeneration.SelectableModels);
-        localModel.MinWidth = 90;
         quality = Ui.Combo(Pricing.Qualities, o => QualityName((string)o));
         count = Ui.Combo(new object[] { 1, 2, 3, 4 }, o => (int)o == 1 ? "1 imagem" : $"{o} imagens");
-        provider.SelectedIndex = 0;
         cloudModel.SelectedIndex = 0;
-        if (localModel.Items.Count > 0) localModel.SelectedIndex = 0;
         quality.SelectedIndex = 1;
         count.SelectedIndex = 0;
-        AutomationProperties.SetName(provider, "Provedor de imagens");
         AutomationProperties.SetName(cloudModel, "Modelo OpenAI");
-        AutomationProperties.SetName(localModel, "Modelo da GPU local");
         AutomationProperties.SetName(quality, "Qualidade OpenAI");
-        var modelSwitch = new Grid { Children = { cloudModel, localModel } };
-        var providerRow = OptionRow(Option("Provedor", provider), Option("Modelo", modelSwitch));
+        var providerRow = Option("Modelo OpenAI", cloudModel);
         qualityCell = Option("Qualidade", quality);
-        seedInput = Ui.Input("Seed");
-        seedInput.Text = lastSeed.ToString(CultureInfo.InvariantCulture);
-        seedInput.MaxLength = 20;
-        seedInput.MinHeight = 32;
-        seedInput.Padding = new Thickness(5, 2, 5, 2);
-        AutomationProperties.SetName(seedInput, "Seed da GPU local");
-        seedInput.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(char.IsAsciiDigit);
-        DataObject.AddPastingHandler(seedInput, (_, e) =>
-        {
-            if (e.DataObject.GetData(DataFormats.UnicodeText) is not string value || !value.All(char.IsAsciiDigit))
-                e.CancelCommand();
-        });
-        var rollSeed = Ui.Icon(Ui.IconDice,
-            "Sortear um número para o campo. Trave a seed para usar esse valor nas próximas imagens.",
-            (_, _) => SetSeed(LocalGeneration.RandomSeed()));
-        seedLock = Ui.LockToggle("Travar seed para repetir este valor. Destravada, cada imagem recebe uma seed aleatória.");
-        rollSeed.Width = seedLock.Width = 28;
-        rollSeed.Margin = seedLock.Margin = new Thickness(4, 0, 0, 0);
-        AutomationProperties.SetName(rollSeed, "Sortear seed");
-        AutomationProperties.SetName(seedLock, "Travar seed");
         AutomationProperties.SetName(count, "Quantidade de imagens");
-        var seedControls = new DockPanel();
-        DockPanel.SetDock(seedLock, Dock.Right);
-        DockPanel.SetDock(rollSeed, Dock.Right);
-        seedControls.Children.Add(seedLock);
-        seedControls.Children.Add(rollSeed);
-        seedControls.Children.Add(seedInput);
-        seedCell = Option("Seed", seedControls);
-        generationRow = OptionRow(new Grid { Children = { qualityCell, seedCell } }, Option("Quantidade", count));
+        generationRow = OptionRow(qualityCell, Option("Quantidade", count));
         generationRow.Margin = new Thickness(0, 8, 0, 0);
         providerNote.TextWrapping = TextWrapping.Wrap;
         var options = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Children = { providerRow, generationRow, providerNote } };
@@ -170,8 +128,6 @@ internal sealed class StudioPanel : UserControl
         openImage = Ui.IconTextButton(Ui.IconOpen, "Abrir", click: (_, _) => { if (current != null) Open(current.Path); });
         captionActions.Children.Add(openImage);
         captionActions.Children.Add(Ui.IconTextButton(Ui.IconFolder, "Mostrar na pasta", click: (_, _) => ShowInFolder()));
-        reuseSeed = Ui.IconTextButton(Ui.IconCopy, "Usar seed", click: (_, _) => ReuseSeed());
-        captionActions.Children.Add(reuseSeed);
         var outputMenu = new ContextMenu { Background = Ui.Res<Brush>("Surface2"), Foreground = Ui.Res<Brush>("Ink") };
         var chooseOutput = new MenuItem { Header = "Escolher pasta de saída…" };
         chooseOutput.Click += (_, _) => ChooseOutput();
@@ -243,7 +199,7 @@ internal sealed class StudioPanel : UserControl
         store.Output.Changed += OutputChanged;
         Batch.Changed += RefreshBatchButton;
 
-        foreach (var combo in new[] { provider, cloudModel, localModel, quality, count })
+        foreach (var combo in new[] { cloudModel, quality, count })
             combo.SelectionChanged += (_, _) =>
             {
                 if (loadingSettings) return;
@@ -252,11 +208,7 @@ internal sealed class StudioPanel : UserControl
                 SaveSettings();
                 SettingsChanged?.Invoke();
             };
-        seedInput.TextChanged += (_, _) => SeedSettingsChanged();
-        seedLock.Checked += (_, _) => SeedSettingsChanged();
-        seedLock.Unchecked += (_, _) => SeedSettingsChanged();
         LoadSettings();
-        UpdateSeed();
         gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
         LoadGallery();
         RefreshOutput();
@@ -300,44 +252,26 @@ internal sealed class StudioPanel : UserControl
         _ => quality
     };
 
-    internal static string ModelName(string model) => LocalGeneration.IsLocal(model)
-        ? LocalGeneration.SelectableModels.GetValueOrDefault(model, model)
-        : Pricing.Models.GetValueOrDefault(model, model);
+    internal static string ModelName(string model) => Pricing.Models.GetValueOrDefault(model, model);
 
     internal string? ProviderIssue
-    {
-        get
-        {
-            if (!IsLocal) return api.HasKey ? null : $"Configure a variável {OpenAiImages.KeyVariable} para usar a OpenAI.";
-            if (Model.Length == 0) return LocalGeneration.Available ? "Escolha um modelo instalado para a GPU local." : LocalGeneration.Status;
-            return seedLock.IsChecked == true && gen.FixedLocalSeed is null
-                ? "Informe uma seed inteira de 0 a 18446744073709551615 ou destrave a seed." : null;
-        }
-    }
-
-    const string LocalRequiresOpaque = "A GPU local exige um fundo opaco.";
+        => api.HasKey ? null : $"Configure a variável {OpenAiImages.KeyVariable} para usar a OpenAI.";
 
     internal string? JobIssue(BatchJob job, bool retry = false)
     {
-        if (retry && job.Model is { } previous && LocalGeneration.IsLocal(previous) != IsLocal)
-            return $"Selecione {(LocalGeneration.IsLocal(previous) ? "GPU local" : "OpenAI")} para repetir este pedido.";
-        if (ProviderIssue is { } unavailable) return unavailable;
-        if (!IsLocal) return null;
-        if (job.Scene is { } scene && scene.References.Count > 1)
-            return "A GPU local aceita uma única imagem de referência.";
-        var background = job.Source is { } source && !job.UsesReference
-            ? source.Background : job.Selection.Values.GetValueOrDefault("background");
-        return background == "transparent" ? LocalRequiresOpaque : null;
+        if (retry && job.Model is { } previous && !Pricing.Models.ContainsKey(previous))
+            return "O modelo anterior não está disponível nesta versão.";
+        return ProviderIssue;
     }
 
     string FormatEstimate(double usd, bool hasImageInput) =>
         "~" + Pricing.Money(usd, Fake) + (hasImageInput ? " + entrada" : "");
 
     internal string EstimateSuffix(double usd, bool hasImageInput = false) =>
-        IsLocal ? "" : "  ·  " + FormatEstimate(usd, hasImageInput);
+        "  ·  " + FormatEstimate(usd, hasImageInput);
 
     internal string EstimateSuffix(IReadOnlyCollection<BatchJob> jobs) =>
-        jobs.Count == 0 || IsLocal ? "" : EstimateSuffix(jobs.Sum(job => job.Estimate(Quality)), jobs.Any(HasImageInput));
+        jobs.Count == 0 ? "" : EstimateSuffix(jobs.Sum(job => job.Estimate(Quality)), jobs.Any(HasImageInput));
 
     static bool HasImageInput(BatchJob job) => job.IsEdit || job.Scene?.References.Count > 0;
 
@@ -345,7 +279,6 @@ internal sealed class StudioPanel : UserControl
     {
         if (job.State == JobState.Waiting || job.Model is null)
             return EstimateSuffix(job.Estimate(Quality), HasImageInput(job));
-        if (LocalGeneration.IsLocal(job.Model)) return "";
         return "  ·  " + (job.State == JobState.Done ? Pricing.Money(job.Cost, Fake)
             : FormatEstimate(job.Estimate(job.Quality ?? Quality), HasImageInput(job)));
     }
@@ -354,28 +287,18 @@ internal sealed class StudioPanel : UserControl
     {
         var n = int.Parse(Chosen(count) is { Length: > 0 } s ? s : "1");
         var providerIssue = ProviderIssue;
-        var generateIssue = providerIssue ?? (IsLocal && wb.Sel.Values.GetValueOrDefault("background") == "transparent"
-            ? LocalRequiresOpaque + " Escolha outro fundo na ficha da personagem." : null);
-        cloudModel.Visibility = qualityCell.Visibility = IsLocal ? Visibility.Collapsed : Visibility.Visible;
-        localModel.Visibility = seedCell.Visibility = IsLocal ? Visibility.Visible : Visibility.Collapsed;
-        generationRow.ColumnDefinitions[0].Width = new GridLength(IsLocal ? 1.65 : 1, GridUnitType.Star);
-        localModel.ToolTip = localModel.SelectedItem is ComboBoxItem selected ? selected.Content : null;
-        providerNote.Text = IsLocal
-            ? (providerIssue ?? (Simulated ? "GPU local simulada" : LocalGeneration.Status)) +
-                " · Fundo opaco, até uma imagem de referência. Resolução automática · tamanho final do formato."
-            : Fake ? "OpenAI simulada. As imagens são desenhadas pelo app."
+        var generateIssue = providerIssue;
+        providerNote.Text = Fake ? "OpenAI simulada. As imagens são desenhadas pelo app."
                 : providerIssue ?? "Os pedidos são enviados à OpenAI.";
-        if (generateIssue is not null && generateIssue != providerIssue)
-            providerNote.Text += " " + generateIssue;
         Ui.SetText(generate, (n == 1 ? "Gerar imagem" : $"Gerar {n} imagens") + EstimateSuffix(Pricing.Estimate(Quality, Pricing.Sizes[FormatNow], n)));
         generate.IsEnabled = !busy && generateIssue is null;
         generate.ToolTip = generateIssue;
         var apply = promptPanel.ApplyButton;
         Ui.SetText(apply, "Aplicar nesta imagem" + EstimateSuffix(Pricing.Estimate(Quality, current?.InputSize ?? Pricing.Sizes[FormatNow], 1), hasImageInput: true));
         var editIssue = providerIssue ?? (current is null ? "Gere ou escolha uma imagem primeiro"
-            : IsLocal && current.Background == "transparent" ? LocalRequiresOpaque : null);
+            : null);
         apply.IsEnabled = !busy && editIssue is null;
-        apply.ToolTip = editIssue ?? $"Envia {(current?.IsUpscaled == true ? "a imagem original" : "a imagem")} e o ajuste para {(IsLocal ? "o ComfyUI" : "a OpenAI")}.";
+        apply.ToolTip = editIssue ?? $"Envia {(current?.IsUpscaled == true ? "a imagem original" : "a imagem")} e o ajuste para a OpenAI.";
         ToolTipService.SetShowOnDisabled(generate, true);
         ToolTipService.SetShowOnDisabled(apply, true);
         var tta = ttaChip.IsChecked == true;
@@ -388,8 +311,6 @@ internal sealed class StudioPanel : UserControl
             : done ?? $"Limpa a transparência e amplia {name}{size} com o Real-ESRGAN no seu PC";
         ToolTipService.SetShowOnDisabled(upscale, true);
         openImage.IsEnabled = current is not null;
-        reuseSeed.Visibility = current?.LocalSeed is null ? Visibility.Collapsed : Visibility.Visible;
-        reuseSeed.ToolTip = current?.LocalSeed is { } seed ? $"Usar e travar a seed {seed} na GPU local" : null;
     }
 
     void Say(string text, bool error = false)
@@ -412,33 +333,6 @@ internal sealed class StudioPanel : UserControl
         gen.AutomaticUpscale = automatic.IsChecked == true ? SelectedUpscale() : null;
         RefreshLabels();
         SaveSettings();
-    }
-
-    void SetSeed(ulong seed) => seedInput.Text = seed.ToString(CultureInfo.InvariantCulture);
-
-    void UpdateSeed()
-    {
-        var valid = ulong.TryParse(seedInput.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var seed);
-        if (valid) lastSeed = seed;
-        seedInput.ToolTip = valid ? $"Seed {seed}" : null;
-        gen.FixedLocalSeed = valid && seedLock.IsChecked == true ? seed : null;
-    }
-
-    void SeedSettingsChanged()
-    {
-        if (loadingSettings) return;
-        UpdateSeed();
-        RefreshLabels();
-        SaveSettings();
-        SettingsChanged?.Invoke();
-    }
-
-    void ReuseSeed()
-    {
-        if (current?.LocalSeed is not { } seed) return;
-        SetSeed(seed);
-        seedLock.IsChecked = true;
-        Say($"Seed {seed} travada para a GPU local.");
     }
 
     /* ------------------------------------------------------------- actions */
@@ -477,12 +371,9 @@ internal sealed class StudioPanel : UserControl
         busy = true;
         RefreshLabels();
         var started = DateTime.Now;
-        var local = LocalGeneration.IsLocal(request.Body["model"]!.GetValue<string>());
-        var localLabel = LocalGeneration.Enabled ? "GPU local" : "GPU local simulada";
         tick = () =>
         {
-            Say($"{label}… {(int)(DateTime.Now - started).TotalSeconds} s" + (local ? $" · {localLabel}" : ""));
-            if (local && IsLocal) RefreshLabels();
+            Say($"{label}… {(int)(DateTime.Now - started).TotalSeconds} s");
         };
         tick();
         ticker.Start();
@@ -496,8 +387,7 @@ internal sealed class StudioPanel : UserControl
                 wb.SetBaseline(request.Selection);
             }
             var many = outcome.Images.Count > 1 ? $" pelas {outcome.Images.Count} imagens" : "";
-            var completion = local ? $"Pronto{many} · {localLabel}."
-                : $"Pronto: {Pricing.Money(outcome.Cost, api.Fake)}{many}. Nesta sessão: {Pricing.Money(gen.Spent, api.Fake)}.";
+            var completion = $"Pronto: {Pricing.Money(outcome.Cost, api.Fake)}{many}. Nesta sessão: {Pricing.Money(gen.Spent, api.Fake)}.";
             Say(activeFolder ? completion : completion + $" Arquivos salvos em {options.Folder}.");
         }
         catch (StudioException e) { Say(e.Message, error: true); }
@@ -631,7 +521,7 @@ internal sealed class StudioPanel : UserControl
         caption.Text = img is null ? "" :
             (img.NpcCaption is { } npc ? npc + "  ·  " : "") +
             $"{img.KindName}  ·  {(img.IsUpscaled ? "Real-ESRGAN" : ModelName(img.Model))}  ·  {img.ShownSize}" +
-            (img.IsUpscaled ? "" : LocalGeneration.IsLocal(img.Model) ? "  ·  GPU local" : $"  ·  {QualityName(img.Quality)}" +
+            (img.IsUpscaled ? "" : $"  ·  {QualityName(img.Quality)}" +
                 (img.CostUsd is { } cost ? "  ·  " + Pricing.Money(cost, api.Fake) : ""));
         MarkCurrent();
         SaveSettings();
@@ -743,14 +633,8 @@ internal sealed class StudioPanel : UserControl
             var r = doc.RootElement;
             if (r.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String && Pricing.Models.ContainsKey(m.GetString()!))
                 SelectModel(cloudModel, m.GetString());
-            if (r.TryGetProperty("localModel", out var lm) && lm.ValueKind == JsonValueKind.String && lm.GetString() is { Length: > 0 } savedModel)
-                SelectModel(localModel, savedModel);
-            if (r.TryGetProperty("provider", out var p) && p.ValueKind == JsonValueKind.String && p.GetString() is "openai" or "local")
-                SelectModel(provider, p.GetString());
             if (r.TryGetProperty("quality", out var q) && q.ValueKind == JsonValueKind.String && Pricing.Qualities.Contains(q.GetString()))
                 Ui.Select(quality, t => (string?)t == q.GetString());
-            if (r.TryGetProperty("localSeed", out var ls) && ls.ValueKind == JsonValueKind.Number && ls.TryGetUInt64(out ulong seed)) SetSeed(seed);
-            if (r.TryGetProperty("localSeedLocked", out var sl)) seedLock.IsChecked = sl.ValueKind == JsonValueKind.True;
             if (r.TryGetProperty("scale", out var sc) && sc.TryGetInt32(out var s) && scales.FirstOrDefault(x => (int)x.Tag == s) is { } radio) radio.IsChecked = true;
             if (r.TryGetProperty("tta", out var tt)) ttaChip.IsChecked = tt.ValueKind == JsonValueKind.True;
             if (r.TryGetProperty("automaticUpscale", out var au)) automatic.IsChecked = au.ValueKind == JsonValueKind.True;
@@ -770,11 +654,21 @@ internal sealed class StudioPanel : UserControl
             Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
             var json = new JsonObject
             {
-                ["provider"] = Chosen(provider), ["model"] = Chosen(cloudModel), ["localModel"] = Chosen(localModel),
+                ["model"] = Chosen(cloudModel),
                 ["quality"] = Chosen(quality), ["scale"] = scale, ["tta"] = ttaChip.IsChecked == true,
-                ["localSeed"] = lastSeed, ["localSeedLocked"] = seedLock.IsChecked == true,
                 ["automaticUpscale"] = automatic.IsChecked == true, ["current"] = current?.Id
             };
+            // Keep settings owned by other builds that share this profile.
+            if (File.Exists(SettingsFile))
+            {
+                try
+                {
+                    if (JsonNode.Parse(File.ReadAllText(SettingsFile)) is JsonObject previous)
+                        foreach (var (key, value) in previous)
+                            if (!json.ContainsKey(key)) json[key] = value?.DeepClone();
+                }
+                catch (JsonException) { /* Replace invalid settings with the current selections. */ }
+            }
             File.WriteAllText(SettingsFile, json.ToJsonString());
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

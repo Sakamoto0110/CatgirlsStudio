@@ -26,8 +26,6 @@ internal sealed class StoredImage(string id, string path, JsonObject meta, strin
     public string? Parent => S("parent");
     public string Prompt => S("prompt") ?? "";
     public bool IsUpscaled => Kind == "upscale";
-    public ulong? LocalSeed => LocalGeneration.IsLocal(Model) && Meta["localGeneration"] is JsonObject local &&
-        local["seed"] is JsonValue value && value.TryGetValue<ulong>(out var seed) ? seed : null;
     /// <summary>A generation whose prompt was edited by hand (not the one the selection builds).</summary>
     public bool HandEdited => Kind is "generate" or "upscale" && Meta["handEdited"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
     public double? CostUsd => Meta["costUsd"] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;

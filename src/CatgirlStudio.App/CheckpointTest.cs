@@ -27,7 +27,7 @@ internal static class CheckpointTest
     }
 
     internal static async Task<int> Run(string path, PromptEngine engine, GraphDice dice, ImageStore store,
-        SceneComposer composer, StudioWeightedSelection weighted, bool local)
+        SceneComposer composer, StudioWeightedSelection weighted)
     {
         var checks = new List<string>();
         void Check(bool ok, string label)
@@ -40,7 +40,7 @@ internal static class CheckpointTest
         try
         {
             var wb = new Workbench(engine, dice: dice);
-            if (!local) await CheckProviders(wb, store, composer, weighted, Check);
+            await CheckProviders(wb, store, composer, weighted, Check);
             var fake = new FakeImages { FailNext = 1 };
             var main = new MainWindow(wb, fake, store, composer, weighted);
             Check(!wb.UseGraphWeights, "disabled by default");
@@ -57,15 +57,7 @@ internal static class CheckpointTest
             chip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Select("Temperatura do sorteio com pesos", "low");
             Check(wb.UseGraphWeights && wb.WeightTemperature == "low", "WPF weight controls");
-            Select("Provedor de imagens", "local");
-            if (LocalGeneration.SelectableModels.Count > 0)
             {
-                foreach (var id in LocalGeneration.SelectableModels.Keys)
-                {
-                    Select("Modelo da GPU local", id);
-                    Check(main.Studio.Model == id && main.Studio.Quality == "local", id);
-                }
-                Select("Modelo da GPU local", "local:noobai");
                 var visual = (FrameworkElement)main.Content;
                 visual.Measure(new Size(1760, 1000));
                 visual.Arrange(new Rect(0, 0, 1760, 1000));
@@ -102,39 +94,6 @@ internal static class CheckpointTest
             wb.SelectPrefab("idle");
             wb.SetValue("background", "white");
             wb.SetValue("format", "portrait");
-            var generation = new Generation(fake, store);
-            output["models"] = LocalGeneration.Models.Keys;
-            var image = Generation.New(wb.Sel.Clone(), wb.PromptText,
-                main.Studio.Model, main.Studio.Quality);
-            Check(main.Studio.IsLocal && main.Studio.Simulated == !local, "selected transport matches mode");
-            Save();
-            if (local)
-            {
-                Check(LocalGeneration.Enabled && LocalGeneration.Available, "GPU enabled");
-                var blocked = image.Body.DeepClone().AsObject();
-                blocked["background"] = "transparent";
-                try { await generation.Run(image with { Body = blocked }); throw new InvalidOperationException("Unexpected transparency"); }
-                catch (StudioException e) { Check(e.Message.Contains("opaco"), "transparency refused locally"); }
-                var first = (await generation.Run(image)).Images.Single();
-                Check(!first.Meta["localGeneration"]!["positive"]!.ToString().Contains("camera at eye level",
-                    StringComparison.OrdinalIgnoreCase), "eye-level framing converted to a viewpoint");
-                Check(first.Meta["transport"]!.ToString() == "comfyui" && first.CostUsd == 0 &&
-                    Png.SizeOf(File.ReadAllBytes(first.Path)) == (1024, 1536), "local txt2img and final size");
-                output["first"] = first.Path;
-                Save();
-                var edit = await Generation.EditOf(first, "An adult cat woman wearing a blue jacket in a bright meadow, anime art.",
-                    wb.Sel.Clone(), "local:noobai", "local");
-                var second = (await generation.Run(edit)).Images.Single();
-                Check(second.Parent == first.Id && second.CostUsd == 0 && second.Meta["transport"]!.ToString() == "comfyui", "local img2img");
-                output["second"] = second.Path;
-            }
-            else
-            {
-                Check(!LocalGeneration.Enabled, "fake mode disables local startup");
-                var simulated = (await generation.Run(image)).Images.Single();
-                Check(simulated.Meta["transport"]!.ToString() == "simulated" && simulated.CostUsd == 0, "local simulation");
-            }
-            Check(fake.FailNext == 1 && generation.Spent == 0, "no cloud request");
             GC.KeepAlive(main);
             output["success"] = true;
             Save();
@@ -151,15 +110,13 @@ internal static class CheckpointTest
     static async Task CheckProviders(Workbench wb, ImageStore store, SceneComposer composer,
         StudioWeightedSelection weighted, Action<bool, string> check)
     {
-        var real = App.ImageTransports([]);
-        check(real.Cloud is OpenAiImages && real.LocalEnabled, "normal startup chooses real transports");
+        var real = App.ImageTransport([]);
+        check(real is OpenAiImages, "normal startup chooses OpenAI");
         foreach (var flag in new[] { "--simulate", "--fake", "--selftest", "--checkpoint-report", "--layout-report" })
         {
-            var mode = App.ImageTransports([flag]);
-            check(mode.Cloud is FakeImages && !mode.LocalEnabled, flag + " isolates both transports");
+            var mode = App.ImageTransport([flag]);
+            check(mode is FakeImages, flag + " isolates OpenAI");
         }
-        check(App.ImageTransports(["--checkpoint-report", "--local-smoke"]) is { Cloud: FakeImages, LocalEnabled: true },
-            "legacy explicit local smoke keeps cloud isolated");
 
         string? key = null;
         var transport = new RecordingTransport();
@@ -193,13 +150,6 @@ internal static class CheckpointTest
         check(transport.Calls == 1 && transport.Prompt == prompt,
             "OpenAI uses the injected HTTP transport and preserves the exact prompt");
 
-        var provider = Descendants(window).OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "Provedor de imagens");
-        provider.SelectedIndex = 1;
-        check(window.Studio.IsLocal && !((TextBlock)((Panel)generate.Content).Children[1]).Text.Contains("US$") &&
-            window.Studio.EstimateSuffix(1) == "", "local generation and queue labels omit cost");
-
-        LocalGeneration.Enabled = true;
-        try
         {
             var unknown = Generation.New(wb.Sel.Clone(), "Local isolation probe", "local:unavailable-test-model", "local");
             try
@@ -207,12 +157,11 @@ internal static class CheckpointTest
                 await window.Studio.Gen.Run(unknown);
                 throw new InvalidOperationException("An unavailable local model was accepted.");
             }
-            catch (StudioException e)
+            catch (StudioException)
             {
-                check(e.Message.Contains("local") && transport.Calls == 1, "local failure never reaches OpenAI");
+                check(transport.Calls == 1, "unsupported models never reach OpenAI");
             }
         }
-        finally { LocalGeneration.Enabled = false; }
     }
 
     sealed class RecordingTransport : HttpMessageHandler

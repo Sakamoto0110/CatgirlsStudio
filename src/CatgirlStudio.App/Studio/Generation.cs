@@ -22,7 +22,7 @@ internal sealed record ImageRequest(
 /// <summary>The images a request saved, and what the API reported they cost together.</summary>
 internal sealed record ImageOutcome(IReadOnlyList<StoredImage> Images, double? Cost, string? UpscaleWarning = null);
 
-internal sealed record GenerationOptions(string Folder, UpscaleOptions? Upscale, ulong? LocalSeed);
+internal sealed record GenerationOptions(string Folder, UpscaleOptions? Upscale);
 
 /// <summary>Sends requests to the Images API and saves each image with its .json. The studio
 /// panel and the batch queue both go through here, so every image is saved the same way.</summary>
@@ -33,10 +33,9 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
     public ImageStore Store => store;
     internal ImageUpscaling Upscaling { get; } = upscaling ?? new ImageUpscaling(store);
     internal UpscaleOptions? AutomaticUpscale { get; set; }
-    internal ulong? FixedLocalSeed { get; set; }
     internal event Action<string>? UpscaleFailed;
     internal GenerationOptions CaptureOptions(string? folder = null) =>
-        new(folder ?? store.Output.Capture(), AutomaticUpscale, FixedLocalSeed);
+        new(folder ?? store.Output.Capture(), AutomaticUpscale);
 
     /// <summary>What the API reported this session, single images and batches together.</summary>
     public double Spent { get; private set; }
@@ -111,19 +110,14 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
     {
         if (r.Scene is { } scene && SceneLimit(scene) is { } issue) throw new StudioException(issue);
         var model = r.Body["model"]!.GetValue<string>();
+        if (!Pricing.Models.ContainsKey(model)) throw new StudioException("Modelo indisponível nesta versão do Studio.");
         try { ImageStore.PrepareOutput(options.Folder, model); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             throw new StudioException($"A pasta de saída está indisponível: {options.Folder}. {e.Message}");
         }
-        var local = LocalGeneration.IsLocal(model);
-        var seeds = local ? LocalGeneration.Seeds(r.Body["n"]?.GetValue<int>() ?? 1, options.LocalSeed) : [];
-        var simulated = local ? !LocalGeneration.Enabled : api.Fake;
-        var result = local
-            ? simulated ? await new FakeImages().PostAsync(r.Endpoint, r.Body, ct)
-                : await LocalGeneration.GenerateAsync(r, seeds, ct)
-            : await PostCloud(r, ct);
-        var total = local ? 0.0 : Pricing.CostOf(result.Usage);
+        var result = await PostCloud(r, ct);
+        var total = Pricing.CostOf(result.Usage);
         var each = total is { } t ? Math.Round(t / result.Images.Count, 5) : (double?)null;
         Spent += total ?? 0;
         var saved = new List<StoredImage>();
@@ -148,23 +142,7 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
                 ["batch"] = r.Batch is { } b ? new JsonObject { ["id"] = b.Id, ["item"] = b.Item, ["label"] = b.Label } : null,
                 ["npc"] = r.Npc is { } npc ? new JsonObject { ["id"] = npc.Id, ["name"] = npc.Name, ["label"] = npc.Label } : null
             };
-            if (local)
-            {
-                meta["transport"] = simulated ? "simulated" : "comfyui";
-                meta.Remove("usage");
-                var seed = seeds[saved.Count];
-                var job = simulated ? new JsonObject { ["seed"] = seed } : result.Usage!["jobs"]![saved.Count]!.DeepClone();
-                meta["seed"] = seed;
-                meta["localGeneration"] = job;
-                if (!simulated)
-                {
-                    meta["requestId"] = job["promptId"]!.ToString();
-                    var (width, height) = Png.SizeOf(png);
-                    if ($"{width}x{height}" != r.Body["size"]!.ToString())
-                        throw new StudioException("O servidor local retornou um tamanho inesperado.");
-                }
-            }
-            if (r.Seed is { } sceneSeed) meta[local ? "sceneSeed" : "seed"] = sceneSeed;
+            if (r.Seed is { } sceneSeed) meta["seed"] = sceneSeed;
             var bytes = r.Crop is { } size ? Png.CenterCrop(png, size.W, size.H) : png;
             if (r.Scene is { } sceneSnap)
             {
@@ -176,7 +154,7 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
                     responses = sceneSnap.EffectiveResponses, attention = sceneSnap.EffectiveAttention,
                     diagnostics = sceneSnap.Issues
                 }, SceneDraft.Json);
-                meta["transport"] = simulated ? "simulated" : local ? "comfyui" : "provider";
+                meta["transport"] = api.Fake ? "simulated" : "provider";
                 meta["promptSha256"] = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(r.Body["prompt"]!.GetValue<string>())));
                 meta["originalImageSha256"] = Convert.ToHexStringLower(SHA256.HashData(png));
                 meta["imageSha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes));

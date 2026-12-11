@@ -6,7 +6,6 @@ namespace CatgirlStudio.App.Studio;
 internal enum PromptImageProvider
 {
     OpenAi,
-    ComfyUi
 }
 
 // Slots distinguish pieces within a subject. Attribute keys distinguish the main color
@@ -48,7 +47,6 @@ internal static class PromptAdapters
     internal static PromptAdapter Select(PromptImageProvider provider, string model) => provider switch
     {
         PromptImageProvider.OpenAi => PreserveText,
-        PromptImageProvider.ComfyUi => input => LocalPromptAdapters.Adapt(model, input),
         _ => throw new ArgumentOutOfRangeException(nameof(provider))
     };
 

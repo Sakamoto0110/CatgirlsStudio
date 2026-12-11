@@ -583,11 +583,11 @@ internal sealed class NpcWindow : Window
         if (npc is null) return;
         var r = Reference();
         var portraitCost = Pricing.Estimate(studio.Quality, Pricing.Sizes["portrait"], 1);
-        var background = studio.IsLocal ? "fundo branco opaco" : "fundo transparente";
+        var background = "fundo transparente";
         portraitHint.Text = r is null
             ? $"A base do conjunto: de frente, com o rosto calmo, sobre {background} e com a roupa de sempre dela."
             : "As variações partem deste retrato. Para trocar, gere outro ou use “Usar como referência” numa imagem do conjunto.";
-        var portraitAction = studio.IsLocal ? "Gerar retrato opaco" : r is null ? "Gerar retrato neutro" : "Gerar outro retrato";
+        var portraitAction = r is null ? "Gerar retrato neutro" : "Gerar outro retrato";
         Ui.SetText(makePortrait, portraitAction + studio.EstimateSuffix(portraitCost));
         makePortrait.IsEnabled = studio.ProviderIssue is null;
         makePortrait.ToolTip = studio.ProviderIssue ?? $"Gerar com {studio.SettingsSummary}, sobre {background}.";
@@ -683,7 +683,7 @@ internal sealed class NpcWindow : Window
     internal void MakePortrait()
     {
         if (npc is null) return;
-        var job = NpcSet.PortraitJob(wb, npc, framing, opaque: studio.IsLocal);
+        var job = NpcSet.PortraitJob(wb, npc, framing, opaque: false);
         if (studio.JobIssue(job) is { } issue) { Say(issue); return; }
         queue.Add([job]);
         queue.Start(studio.Model, studio.Quality, j => ReferenceEquals(j, job));
@@ -744,7 +744,7 @@ internal sealed class NpcWindow : Window
         int running = jobs.Count(j => j.State == JobState.Running), queued = jobs.Count(j => j.State == JobState.Queued);
         var fake = studio.Fake;
         var settings = studio.SettingsSummary;
-        var spentText = !studio.IsLocal && spent > 0 ? $"  ·  gasto {Pricing.Money(spent, fake)}" : "";
+        var spentText = spent > 0 ? $"  ·  gasto {Pricing.Money(spent, fake)}" : "";
         stop.Visibility = queued > 0 ? Visibility.Visible : Visibility.Collapsed;
         run.ToolTip = null;
         ToolTipService.SetShowOnDisabled(run, true);
@@ -765,7 +765,7 @@ internal sealed class NpcWindow : Window
             run.ToolTip = issue ?? $"Envia {waiting.Count} pedido(s) para {settings}.";
             runAction = () =>
             {
-                if (!fake && !studio.IsLocal && waiting.Count >= 5 && MessageBox.Show(this, $"Gerar {waiting.Count} imagens de {Called()} com {settings}?\n\nCusto estimado{cost}.",
+                if (!fake && waiting.Count >= 5 && MessageBox.Show(this, $"Gerar {waiting.Count} imagens de {Called()} com {settings}?\n\nCusto estimado{cost}.",
                         "Gerar o conjunto", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                 queue.Start(studio.Model, studio.Quality, Mine);
                 Say("");

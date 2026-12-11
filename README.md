@@ -7,7 +7,7 @@ piece-specific options.
 
 Start with a pose, customize the character and outfit, then review and
 edit the English prompt. Copy it into another tool or generate and edit
-images with the [local GPU](docs/local-generation.md) or the OpenAI Images API.
+images with the OpenAI Images API.
 
 The desktop catalog starts from a cat-girl template, and a character can also
 be a human woman. Reusable NPC identities keep one character across a set of
@@ -15,7 +15,7 @@ expressions, outfits, and scenes with the same face, body, and personality.
 
 The desktop interface is in Brazilian Portuguese. Prompt building, favorites,
 and the image library are local. Only live OpenAI requests send the prompt and
-any selected source image to OpenAI. Local generation uses loopback.
+any selected source image to OpenAI.
 
 [Product direction](PRODUCT.md) · [Roadmap](ROADMAP.md) · [Catalog guide](docs/catalog.md)
 
@@ -51,14 +51,13 @@ dotnet publish src/CatgirlStudio.App -c Release --self-contained true -o publish
 ```
 
 Close any running instance from the publish folder before rebuilding it. To try
-the app with simulated responses for either provider, run:
+the app with simulated responses, run:
 
 ```powershell
 .\publish\CatgirlStudio.exe --simulate
 ```
 
-The normal launch uses the selected provider after you choose to generate.
-Select **GPU local** to use ComfyUI, or set the user environment variable
+This build uses OpenAI for image generation. Set the user environment variable
 `OpenAI_CatGirl_API` to enable OpenAI generation. Keep the key out of the
 repository, prompts, and screenshots. When OpenAI needs a key, Studio shows the
 configuration step and keeps the prompt editor and copy action available.
@@ -252,7 +251,7 @@ Get-Content (Join-Path $smoke 'report.txt')
 
 | Option | Purpose |
 | --- | --- |
-| `--simulate` | Simulate both image providers without sending generation requests. |
+| `--simulate` | Simulate OpenAI generation without sending generation requests. |
 | `--fake` | Compatibility alias for `--simulate`. |
 | `--data DIR` | Use a different directory for settings and favorites. |
 | `--out DIR` | Use a different directory for images and their metadata. |

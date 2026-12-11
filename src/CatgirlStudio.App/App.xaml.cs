@@ -20,7 +20,7 @@ internal static class AppPaths
 
 /// <summary>
 ///   CatgirlStudio.exe                    the app
-///   --simulate                           draw simulated images for either provider (--fake is an alias)
+///   --simulate                           draw simulated images (--fake is an alias)
 ///   --out DIR                            save images in an explicit experimental folder
 ///   --data DIR                           keep experimental state outside the default CatgirlStudio-2.5 folder
 ///   --accent #RRGGBB                     try another accent color (the default is in Theme.xaml)
@@ -73,8 +73,7 @@ public partial class App : Application
         if (graphReport is not null && (!SimulationRequested(args) || Arg(args, "--data") is null))
             throw new ArgumentException("--catgirl-engine-report requires --simulate and a disposable --data directory.");
         var checkpointReport = Arg(args, "--checkpoint-report");
-        var (api, localEnabled) = ImageTransports(args);
-        LocalGeneration.Enabled = localEnabled;
+        var api = ImageTransport(args);
         var output = Arg(args, "--out") is { } requestedOutput ? Path.GetFullPath(requestedOutput) : null;
         if (IsProtectedPath(AppPaths.Data) || output is not null && IsProtectedPath(output))
             throw new InvalidOperationException("Use experimental paths outside the stable Studio folders.");
@@ -87,7 +86,6 @@ public partial class App : Application
         var outfit = new OutfitEngine(catalog, Decode(files["outfits.json"]), catgirlEngine.Studio);
         StudioNpcBridge.Configure(catalog, catgirlEngine.Studio, outfit.GraphModel);
         var engine = new PromptEngine(catalog, outfit, catgirlEngine.Studio);
-        LocalWorkflow.Configure(engine);
         var shared = SceneCatalog.Load(files["scene25.json"], catalog, engine.SelectionRules);
         var reference = catgirlEngine.Identity.CatalogRef;
         var composer = new SceneComposer(new SceneSelections(engine, catgirlEngine.Studio), shared, reference, catgirlEngine.Studio);
@@ -148,7 +146,7 @@ public partial class App : Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Dispatcher.InvokeAsync(async () =>
             {
-                var result = await CheckpointTest.Run(reportPath, engine, RequireWeights(), store, composer, catgirlEngine.Weighted, localEnabled);
+                var result = await CheckpointTest.Run(reportPath, engine, RequireWeights(), store, composer, catgirlEngine.Weighted);
                 Shutdown(result);
             });
             return;
@@ -174,17 +172,16 @@ public partial class App : Application
 
     static bool SimulationRequested(string[] args) => args.Contains("--simulate") || args.Contains("--fake");
 
-    internal static (IImageApi Cloud, bool LocalEnabled) ImageTransports(string[] args)
+    internal static IImageApi ImageTransport(string[] args)
     {
         if (SimulationRequested(args) || args.Contains("--selftest") || args.Contains("--layout-report") ||
-            args.Contains("--workflow-report")) return (new FakeImages(), false);
-        if (args.Contains("--checkpoint-report")) return (new FakeImages(), args.Contains("--local-smoke"));
-        return (new OpenAiImages(), true);
+            args.Contains("--workflow-report") || args.Contains("--checkpoint-report")) return new FakeImages();
+        if (args.Contains("--local-smoke")) throw new ArgumentException("Local generation is unavailable in this build.");
+        return new OpenAiImages();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        LocalGeneration.Shutdown();
         workbenchCatalogs?.Dispose();
         catgirlEngine?.Dispose();
         base.OnExit(e);

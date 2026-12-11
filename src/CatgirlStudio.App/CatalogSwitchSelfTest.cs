@@ -171,8 +171,7 @@ internal static class CatalogSwitchSelfTest
             Check(Variants.Copies(wb, 1).Single().Catalog?.Version == "1" &&
                 Variants.Options(wb, Variants.Expression).Count > 0, "legacy batch plan uses its own native rules");
 
-            var provider = Find<ComboBox>(window.Studio).Single(combo => AutomationProperties.GetName(combo) == "Provedor de imagens");
-            Ui.Select(provider, item => item is KeyValuePair<string, string> pair && pair.Key == "openai");
+            Check(Pricing.Models.ContainsKey(window.Studio.Model), "workbench selects an OpenAI model");
             var pending = window.Studio.Generate();
             await Select(window, "2");
             await pending;
@@ -182,29 +181,12 @@ internal static class CatalogSwitchSelfTest
 
             wb.SetValue("background", "exp2-beach-cabana");
             wb.SaveFavorite("Catalog 2 fixture");
-            var captured = Generation.New(wb.Sel.Clone(), wb.PromptText, "local:sdxl", "local") with { Catalog = wb.ActiveCatalog };
             await Select(window, "1");
             var favorite = wb.Favorites.Single();
             wb.LoadSelection(favorite.Selection);
             Check(wb.Sel.Values["background"] == "transparent" && !wb.Sel.Values.ContainsKey("sceneLighting") &&
                 favorite.Selection.Values["background"] == "exp2-beach-cabana",
                 "loading a favorite from another catalog keeps the active field domain and preserves the saved favorite");
-            using (var profile = JsonDocument.Parse("""
-                {"key":"sdxl","file":"fixture.safetensors","vae":null,"clip_skip":null,"sha256":"fixture",
-                 "settings":{"width":1024,"height":1024,"steps":20,"cfg":7,"sampler":"euler","scheduler":"normal"}}
-                """))
-            {
-                LocalWorkflow.Configure(wb.Engine);
-                try
-                {
-                    LocalWorkflow.Build(profile.RootElement, captured, null, 1, out var sourceReceipt);
-                    LocalWorkflow.Build(profile.RootElement, captured with { Catalog = null }, null, 1, out var fallbackReceipt);
-                    Check(!System.Text.Json.Nodes.JsonNode.DeepEquals(sourceReceipt["prompt"], fallbackReceipt["prompt"]),
-                        "local conditioning takes fields from the request's source catalog");
-                }
-                finally { LocalWorkflow.Configure((await catalogs.LoadAsync("2.5")).Engine); }
-            }
-
             foreach (var kind in new[] { "missing", "corrupt" })
             {
                 using var broken = withResource(_ => kind == "missing" ? throw new FileNotFoundException("Injected missing catalog.") : [0]);

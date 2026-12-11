@@ -142,9 +142,9 @@ internal sealed class BatchQueue(Generation gen)
         foreach (var j in list.ToList())
         {
             if (j.State == JobState.Failed && j.Model is { } previous &&
-                LocalGeneration.IsLocal(previous) != LocalGeneration.IsLocal(model))
+                !Pricing.Models.ContainsKey(previous))
             {
-                j.Error = "Para repetir, selecione o mesmo provedor da tentativa anterior.";
+                j.Error = "O modelo anterior não está disponível nesta versão.";
                 continue;
             }
             j.State = JobState.Queued;

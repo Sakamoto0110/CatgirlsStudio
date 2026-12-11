@@ -3,6 +3,10 @@
 This roadmap lists planned work by topic. Implementation order and milestones
 are open. **Consistent NPCs** remain a key product goal.
 
+## Provider scope
+
+Keep image generation on main limited to OpenAI. Develop local model support in feat/local-extra-models. Real-ESRGAN remains available for post-processing.
+
 ## Planned responsibilities
 
 ### Runtime catalog switching
@@ -25,22 +29,16 @@ Implemented and validated in the local Windows x64 Release package.
 
 - [x] Add an opt-in switch for general v4 graph weights on the workbench.
   Keep locks, the original unweighted rolls and explicit scene requests.
-- [x] Offer local GPU generation through a hidden ComfyUI server alongside
-  the existing cloud provider. Keep the two transports isolated in queues,
-  retries and saved metadata. Verify native GPU execution and fake mode.
 - [x] Qualify the combined desktop checkpoint in isolated state and output
   folders. Keep contextual research panels outside the shipped table.
-  See [workbench weights](docs/weighted-scenes.md) and
-  [local generation](docs/local-generation.md).
+  See [workbench weights](docs/weighted-scenes.md).
 
 ### Provider startup and responsive workbench
 
 Implemented and validated offline in the expansion 2.5 worktree.
 
-- Use the selected real provider after the user submits a request. Keep both
-  transports available in simulation and show OpenAI estimates before submission.
-- Establish a provider and model selection point for prompt adapters. Preserve
-  the generated, manual, and existing local conditioning text.
+- Keep simulation available and show OpenAI estimates before submission.
+- Preserve automatic and manually edited prompts through the OpenAI adapter.
 - Keep image generation inside the viewport during divider drags, resizing, and
   restart with saved widths. Collapse the prompt from its header into a
   clickable side rail. Preserve editor state, restore the previous width
@@ -62,24 +60,8 @@ Implemented and validated offline in the expansion 2.5 worktree.
   directories while retaining access to existing sidecars and asset links.
   See the [checkpoint tasks](TODO.md#automatic-upscaling-and-gallery-workflow).
 
-### Local seed and model folders
-
-- Give the local provider a numeric seed, a dice button and a persistent lock
-  in the quality cell. Record the effective seed per image and make it
-  reusable from the gallery.
 - Store new images by model under the effective output root. Keep each
   upscale linked to its original across both current and earlier layouts.
-  See the [tasks](TODO.md#local-seed-and-model-folders).
-
-### Local prompt adapters
-
-- Adapt automatic prompts to each local checkpoint family: tags for Pony,
-  Illustrious and NoobAI, prose for SDXL, SD 1.5 and Realistic Vision. Keep
-  every choice, move negations to the negative prompt and never let a ratio
-  reach ComfyUI as a weight. See [local generation](docs/local-generation.md#prompt-adapters).
-- Tune per-option tags in `data/prompt-tags.json` against real generations.
-- Evaluate Bria FIBO, which takes a structured JSON prompt, once it is
-  installed. See the [tasks](TODO.md#local-prompt-adapters).
 
 ### Desktop interface follow-ups
 

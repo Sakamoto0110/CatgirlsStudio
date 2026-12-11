@@ -282,7 +282,7 @@ internal sealed partial class MainWindow : Window
             }
             var pending = new[] { Studio.Batch, NpcQueue, sceneWindow?.Queue }.OfType<BatchQueue>()
                 .SelectMany(queue => queue.Jobs).Where(job => job.State is JobState.Queued or JobState.Running).ToList();
-            var cloudNotice = !Studio.Fake && pending.Any(job => job.Model is { } model && !LocalGeneration.IsLocal(model))
+            var cloudNotice = !Studio.Fake && pending.Count > 0
                 ? " Pedidos já aceitos pela OpenAI podem ser cobrados." : "";
             if (pending.Count > 0 && MessageBox.Show(this,
                     $"Ainda há {pending.Count} imagem(ns) gerando ou na fila. Fechar agora interrompe o processamento." + cloudNotice,

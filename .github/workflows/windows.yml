@@ -2,7 +2,7 @@ name: Windows CI and Release
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -18,14 +18,42 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
 
+      - name: Retrieve the approved CI inputs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.CATGIRLS_CI_READ_TOKEN || github.token }}
+          INPUT_REPOSITORY: ${{ vars.CATGIRLS_CI_INPUTS_REPOSITORY }}
+          INPUT_TAG: ${{ vars.CATGIRLS_CI_INPUTS_TAG }}
+          INPUT_ASSET: ${{ vars.CATGIRLS_CI_INPUTS_ASSET }}
+          INPUT_SHA256: ${{ vars.CATGIRLS_CI_INPUTS_SHA256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:INPUT_REPOSITORY -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or
+              $env:INPUT_TAG -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or
+              $env:INPUT_ASSET -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$' -or
+              $env:INPUT_SHA256 -notmatch '^[a-f0-9]{64}$') {
+            throw 'Configure the release asset and SHA-256 for the approved Catgirls CI inputs.'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP $env:INPUT_ASSET
+          gh release download $env:INPUT_TAG --repo $env:INPUT_REPOSITORY --pattern $env:INPUT_ASSET --dir $env:RUNNER_TEMP
+          if ((Get-FileHash -LiteralPath $archive).Hash -ne $env:INPUT_SHA256) {
+            throw 'The Catgirls CI inputs differ from the approved archive.'
+          }
+          $inputs = Join-Path $env:RUNNER_TEMP 'catgirls-inputs'
+          Expand-Archive -LiteralPath $archive -DestinationPath $inputs
+          "CATGIRLS_CI_INPUTS=$inputs" >> $env:GITHUB_ENV
+
       - name: Build solution
-        run: dotnet build CatgirlStudio.slnx -c Release
+        shell: pwsh
+        run: |
+          dotnet build CatgirlStudio.slnx -c Release "-p:CatgirlEngineSdkRoot=$env:CATGIRLS_CI_INPUTS/SDKs/CatgirlEngine"
 
       - name: Validate catalogs
         run: dotnet run --project tools/CatalogCheck -c Release --no-build
@@ -41,10 +69,11 @@ jobs:
             $version = $env:GITHUB_REF_NAME.Substring(1)
           }
 
-          dotnet publish src/CatgirlStudio.App -c Release --self-contained false -p:Version=$version -o publish/ci/framework-dependent
+          $engineSdk = "-p:CatgirlEngineSdkRoot=$env:CATGIRLS_CI_INPUTS/SDKs/CatgirlEngine"
+          dotnet publish src/CatgirlStudio.App -c Release --self-contained false -p:Version=$version $engineSdk -o publish/ci/framework-dependent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          dotnet publish src/CatgirlStudio.App -c Release --self-contained true -p:Version=$version -o publish/ci/self-contained
+          dotnet publish src/CatgirlStudio.App -c Release --self-contained true -p:Version=$version $engineSdk -o publish/ci/self-contained
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           function Write-Package($source, $package) {

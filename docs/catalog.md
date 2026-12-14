@@ -12,7 +12,7 @@ browser prototype.
 
 ## Prompt templates
 
-The [prompt engine](../src/CatgirlStudio.Core/PromptEngine.cs) starts at
+The [prompt engine](../src/CatgirlsStudio.Core/PromptEngine.cs) starts at
 `blocks.prompt` and expands the pose, blocks, outfit provider, and selected
 options. Variables reached during expansion determine which fields appear in
 the editor.
@@ -32,7 +32,7 @@ Use `pt` for interface labels and `en` for prompt phrases.
 
 ## Outfit pieces
 
-The [outfit engine](../src/CatgirlStudio.Core/OutfitEngine.cs) uses a mode to
+The [outfit engine](../src/CatgirlsStudio.Core/OutfitEngine.cs) uses a mode to
 decide which slots appear. Within each slot, a garment lists its selectable
 properties and uses `{property}` in its English phrase.
 

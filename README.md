@@ -1,6 +1,6 @@
-# CatGirlStudio
+# CatgirlsStudio
 
-CatGirlStudio is a Windows character studio and image creation pipeline. It
+CatgirlsStudio is a Windows character studio and image creation pipeline. It
 focuses first on original adult feminine characters, including human waifus
 and cat-girls. Its OutfitEngine builds outfits from garments, layers, and
 piece-specific options.
@@ -21,32 +21,32 @@ the prompt to OpenAI. Image edits also send the selected source image.
 
 ## Build and run
 
-Published Windows x64 packages are available on [GitHub Releases](https://github.com/Sakamoto0110/CatGirlStudio/releases).
-Extract a ZIP and run `CatgirlStudio.exe`. Each ZIP has a matching SHA-256 file.
+Published Windows x64 packages are available on [GitHub Releases](https://github.com/Sakamoto0110/CatgirlsStudio/releases).
+Extract a ZIP and run `CatgirlsStudio.exe`. Each ZIP has a matching SHA-256 file.
 
-- `CatGirlStudio-win-x64-complete.zip` includes the .NET Desktop Runtime and
+- `CatgirlsStudio-win-x64-complete.zip` includes the .NET Desktop Runtime and
   Real-ESRGAN for 2×, 3×, and 4× upscaling. Extract the entire ZIP.
-- `CatGirlStudio-win-x64-self-contained.zip` includes the .NET Desktop Runtime.
-- `CatGirlStudio-win-x64.zip` is smaller and uses the installed .NET 10 Desktop Runtime.
+- `CatgirlsStudio-win-x64-self-contained.zip` includes the .NET Desktop Runtime.
+- `CatgirlsStudio-win-x64.zip` is smaller and uses the installed .NET 10 Desktop Runtime.
 
 Build on Windows with the .NET 10 SDK. Both variants include the catalogs and app icon.
 
 ```powershell
-dotnet publish src/CatgirlStudio.App -c Release
-.\publish\CatgirlStudio.exe
+dotnet publish src/CatgirlsStudio.App -c Release
+.\publish\CatgirlsStudio.exe
 ```
 
 To build the self-contained variant locally:
 
 ```powershell
-dotnet publish src/CatgirlStudio.App -c Release --self-contained true -o publish/self-contained
+dotnet publish src/CatgirlsStudio.App -c Release --self-contained true -o publish/self-contained
 ```
 
 Close any running instance from the publish folder before rebuilding it. To try
 the app with simulated local images and no API credentials, run:
 
 ```powershell
-.\publish\CatgirlStudio.exe --fake
+.\publish\CatgirlsStudio.exe --fake
 ```
 
 For live generation, configure a user environment variable named
@@ -85,7 +85,7 @@ The app can upscale PNGs locally by 2×, 3×, or 4× using Real-ESRGAN and its
 For the smaller app packages, use the optional
 [Real-ESRGAN Windows Vulkan ZIP](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip)
 as a separate download. Extract it into a `realesrgan\` folder beside
-`CatgirlStudio.exe`, with `realesrgan-ncnn-vulkan.exe` and the `models\` folder
+`CatgirlsStudio.exe`, with `realesrgan-ncnn-vulkan.exe` and the `models\` folder
 directly inside. Upscaling requires a Vulkan-capable GPU and driver. In a
 development checkout, the app also looks in `tools\bin\realesrgan-ncnn-vulkan\`.
 
@@ -102,14 +102,14 @@ variants). See the [responsibility map](ROADMAP.md#planned-responsibilities).
 
 | Path | Purpose |
 | --- | --- |
-| [src/CatgirlStudio.App](src/CatgirlStudio.App) | WPF workspace, local state, image library, and API client |
-| [src/CatgirlStudio.Core](src/CatgirlStudio.Core) | Catalog, prompt and outfit engines, and image operations |
+| [src/CatgirlsStudio.App](src/CatgirlsStudio.App) | WPF workspace, local state, image library, and API client |
+| [src/CatgirlsStudio.Core](src/CatgirlsStudio.Core) | Catalog, prompt and outfit engines, and image operations |
 | [data](data) | Desktop catalogs for prompt options, poses, and outfits |
 | [tools/CatalogCheck](tools/CatalogCheck) | Catalog validation and prompt inspection |
 | [web](web) | Legacy browser prototype with its own frozen catalog |
 
 ```powershell
-dotnet build CatgirlStudio.slnx -c Release
+dotnet build CatgirlsStudio.slnx -c Release
 dotnet run --project tools/CatalogCheck
 ```
 
@@ -118,9 +118,9 @@ folders for settings and images. The test writes its findings to the specified
 report and creates screenshots beside it.
 
 ```powershell
-$smoke = Join-Path ([System.IO.Path]::GetTempPath()) ("CatgirlStudio-" + [guid]::NewGuid())
+$smoke = Join-Path ([System.IO.Path]::GetTempPath()) ("CatgirlsStudio-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $smoke | Out-Null
-Start-Process -FilePath .\publish\CatgirlStudio.exe -ArgumentList @(
+Start-Process -FilePath .\publish\CatgirlsStudio.exe -ArgumentList @(
     '--fake', '--data', ('"{0}"' -f (Join-Path $smoke 'state')),
     '--out', ('"{0}"' -f (Join-Path $smoke 'images')),
     '--selftest', ('"{0}"' -f (Join-Path $smoke 'report.txt'))

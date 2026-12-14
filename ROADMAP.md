@@ -1,14 +1,14 @@
-# CatGirlStudio roadmap
+# CatgirlsStudio roadmap
 
 This roadmap lists planned work by topic. Implementation order and milestones
 are open. **Consistent NPC generation** is a key product goal.
 
 ## Planned responsibilities
 
-This is the intended division of responsibilities for CatGirlStudio.
+This is the intended division of responsibilities for CatgirlsStudio.
 
 ```text
-CatGirlStudio
+CatgirlsStudio
 ├── Character
 │   ├── Identity
 │   ├── Anatomy

@@ -25,7 +25,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Build solution
-        run: dotnet build CatgirlStudio.slnx -c Release
+        run: dotnet build CatgirlsStudio.slnx -c Release
 
       - name: Validate catalogs
         run: dotnet run --project tools/CatalogCheck -c Release --no-build
@@ -41,10 +41,10 @@ jobs:
             $version = $env:GITHUB_REF_NAME.Substring(1)
           }
 
-          dotnet publish src/CatgirlStudio.App -c Release --self-contained false -p:Version=$version -o publish/ci/framework-dependent
+          dotnet publish src/CatgirlsStudio.App -c Release --self-contained false -p:Version=$version -o publish/ci/framework-dependent
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          dotnet publish src/CatgirlStudio.App -c Release --self-contained true -p:Version=$version -o publish/ci/self-contained
+          dotnet publish src/CatgirlsStudio.App -c Release --self-contained true -p:Version=$version -o publish/ci/self-contained
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           function Write-Package($source, $package) {
@@ -53,17 +53,17 @@ jobs:
             Set-Content -LiteralPath "publish/$package.sha256" -Value ("$hash  $package" + [char]10) -Encoding ascii -NoNewline
           }
 
-          Write-Package 'publish/ci/framework-dependent' 'CatGirlStudio-win-x64.zip'
-          Write-Package 'publish/ci/self-contained' 'CatGirlStudio-win-x64-self-contained.zip'
+          Write-Package 'publish/ci/framework-dependent' 'CatgirlsStudio-win-x64.zip'
+          Write-Package 'publish/ci/self-contained' 'CatgirlsStudio-win-x64-self-contained.zip'
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             ./tools/Add-RealEsrgan.ps1 -AppDirectory publish/ci/self-contained
-            Write-Package 'publish/ci/self-contained' 'CatGirlStudio-win-x64-complete.zip'
+            Write-Package 'publish/ci/self-contained' 'CatgirlsStudio-win-x64-complete.zip'
           }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: CatGirlStudio-win-x64
-          path: publish/CatGirlStudio-win-x64*.zip*
+          name: CatgirlsStudio-win-x64
+          path: publish/CatgirlsStudio-win-x64*.zip*
           if-no-files-found: error
           compression-level: 0
 
@@ -78,13 +78,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: CatGirlStudio-win-x64
+          name: CatgirlsStudio-win-x64
 
       - name: Verify package checksums
         run: |
-          sha256sum --check CatGirlStudio-win-x64.zip.sha256 \
-            CatGirlStudio-win-x64-self-contained.zip.sha256 \
-            CatGirlStudio-win-x64-complete.zip.sha256
+          sha256sum --check CatgirlsStudio-win-x64.zip.sha256 \
+            CatgirlsStudio-win-x64-self-contained.zip.sha256 \
+            CatgirlsStudio-win-x64-complete.zip.sha256
 
       - name: Publish release
         env:
@@ -98,9 +98,9 @@ jobs:
           fi
 
           gh release create "$GITHUB_REF_NAME" \
-            CatGirlStudio-win-x64.zip CatGirlStudio-win-x64.zip.sha256 \
-            CatGirlStudio-win-x64-self-contained.zip CatGirlStudio-win-x64-self-contained.zip.sha256 \
-            CatGirlStudio-win-x64-complete.zip CatGirlStudio-win-x64-complete.zip.sha256 \
-            --verify-tag --title "CatGirlStudio $GITHUB_REF_NAME" \
-            --notes 'Choose the complete Windows x64 ZIP to get the .NET runtime and local Real-ESRGAN upscaling together. Extract the whole ZIP and run CatgirlStudio.exe. Upscaling requires a Vulkan-capable GPU and driver. Smaller packages are also available. Launch with --fake to try the app without an API key.' \
+            CatgirlsStudio-win-x64.zip CatgirlsStudio-win-x64.zip.sha256 \
+            CatgirlsStudio-win-x64-self-contained.zip CatgirlsStudio-win-x64-self-contained.zip.sha256 \
+            CatgirlsStudio-win-x64-complete.zip CatgirlsStudio-win-x64-complete.zip.sha256 \
+            --verify-tag --title "CatgirlsStudio $GITHUB_REF_NAME" \
+            --notes 'Choose the complete Windows x64 ZIP to get the .NET runtime and local Real-ESRGAN upscaling together. Extract the whole ZIP and run CatgirlsStudio.exe. Upscaling requires a Vulkan-capable GPU and driver. Smaller packages are also available. Launch with --fake to try the app without an API key.' \
             --generate-notes "${release_flags[@]}"

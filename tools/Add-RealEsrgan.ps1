@@ -6,8 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $app = (Resolve-Path -LiteralPath $AppDirectory).Path
-if (!(Test-Path -LiteralPath (Join-Path $app 'CatgirlStudio.exe') -PathType Leaf)) {
-    throw 'The app directory must contain a published CatgirlStudio.exe.'
+if (!(Test-Path -LiteralPath (Join-Path $app 'CatgirlsStudio.exe') -PathType Leaf)) {
+    throw 'The app directory must contain a published CatgirlsStudio.exe.'
 }
 
 $archiveName = 'realesrgan-ncnn-vulkan-20220424-windows.zip'

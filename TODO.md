@@ -1,4 +1,4 @@
-# Catgirl Studio tasks
+# Catgirls Studio tasks
 
 ## OpenAI-only main branch
 

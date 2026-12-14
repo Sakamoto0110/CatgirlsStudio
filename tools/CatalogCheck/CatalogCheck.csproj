@@ -15,8 +15,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\CatgirlStudio.Core\CatgirlStudio.Core.csproj" />
-    <ProjectReference Include="..\..\src\CatgirlStudio.Engine\CatgirlStudio.Engine.csproj" />
+    <ProjectReference Include="..\..\src\CatgirlsStudio.Core\CatgirlsStudio.Core.csproj" />
+    <ProjectReference Include="..\..\src\CatgirlsStudio.Engine\CatgirlsStudio.Engine.csproj" />
   </ItemGroup>
 
 </Project>

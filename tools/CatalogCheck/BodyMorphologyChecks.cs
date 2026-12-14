@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CatgirlStudio.Core;
+using CatgirlsStudio.Core;
 
 internal static class BodyMorphologyChecks
 {

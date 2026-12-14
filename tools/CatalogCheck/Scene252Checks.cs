@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using CatgirlStudio.Core;
+using CatgirlsStudio.Core;
 
 internal static class Scene252Checks
 {

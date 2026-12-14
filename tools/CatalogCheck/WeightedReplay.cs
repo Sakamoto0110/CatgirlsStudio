@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using CatgirlStudio.Core;
-using CatgirlStudio.Engine;
+using CatgirlsStudio.Core;
+using CatgirlsStudio.Engine;
 
 internal static class WeightedReplay
 {

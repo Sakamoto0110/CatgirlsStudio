@@ -1,4 +1,4 @@
-# CatGirlStudio roadmap
+# CatgirlsStudio roadmap
 
 This roadmap lists planned work by topic. Implementation order and milestones
 are open. **Consistent NPCs** remain a key product goal.
@@ -75,10 +75,10 @@ expansion 2.5 replaced. Use it as a reference, not as a patch.
 - Explain an upscale failure beside **Ampliar**, with the tool output on
   request. See the [tasks](TODO.md#desktop-interface-follow-ups).
 
-This is the intended division of responsibilities for CatGirlStudio.
+This is the intended division of responsibilities for CatgirlsStudio.
 
 ```text
-CatGirlStudio
+CatgirlsStudio
 ├── Character
 │   ├── Identity
 │   ├── Anatomy

@@ -45,7 +45,7 @@ new catalog keeps its current selection and quick-edit baseline.
 
 ## Prompt templates
 
-The [prompt engine](../src/CatgirlStudio.Core/PromptEngine.cs) starts at
+The [prompt engine](../src/CatgirlsStudio.Core/PromptEngine.cs) starts at
 `blocks.prompt` and expands the pose, blocks, outfit provider, and selected
 options. Variables reached during expansion determine which fields appear in
 the editor.
@@ -110,7 +110,7 @@ scene with the reference attached. It may use `[cat: …]` like any other text.
 
 ## Outfit pieces
 
-The [outfit engine](../src/CatgirlStudio.Core/OutfitEngine.cs) uses a mode to
+The [outfit engine](../src/CatgirlsStudio.Core/OutfitEngine.cs) uses a mode to
 decide which slots appear. Within each slot, a garment lists its selectable
 properties and uses `{property}` in its English phrase.
 

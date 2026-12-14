@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using CatgirlStudio.Core;
-using CatgirlStudio.Engine;
+using CatgirlsStudio.Core;
+using CatgirlsStudio.Engine;
 using Jint;
 
 // Checks the app's catalog (data/catalog.json, prefabs.json, outfits.json).
@@ -330,6 +330,6 @@ static string Cut(string s, int n = 300) => (s.Length > n ? s[..n] + "…" : s).
 static string FindRoot()
 {
     var dir = new DirectoryInfo(AppContext.BaseDirectory);
-    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "CatgirlStudio.slnx"))) dir = dir.Parent;
-    return dir?.FullName ?? throw new InvalidOperationException("CatgirlStudio.slnx not found above the tool");
+    while (dir != null && !File.Exists(Path.Combine(dir.FullName, "CatgirlsStudio.slnx"))) dir = dir.Parent;
+    return dir?.FullName ?? throw new InvalidOperationException("CatgirlsStudio.slnx not found above the tool");
 }

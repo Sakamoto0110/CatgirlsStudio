@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using CatgirlStudio.Core;
-using CatgirlStudio.Engine;
+using CatgirlsStudio.Core;
+using CatgirlsStudio.Engine;
 
 internal static class Expansion25Checks
 {

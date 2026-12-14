@@ -58,7 +58,7 @@ characters has not been evaluated.
 ## Verification
 
 ```powershell
-dotnet build CatgirlStudio.slnx -c Release
+dotnet build CatgirlsStudio.slnx -c Release
 dotnet run --project tools/CatalogCheck -c Release -- --scene-evidence <evidence-directory>
 python tools/CheckScene25Parity.py --cli <2.5-A-cli> --catalog <2.5-A-catalog-directory> --evidence <evidence-directory> --output <report-directory>
 ```

@@ -24,7 +24,7 @@ The two experimental implementations consume identical catalog files. The catalo
 | `scene25.json` | `9d9cac2c4885a385b6284b2e41031807cd5bcbdf31c2e447cc1a5255f795294e` |
 
 ```powershell
-dotnet build CatgirlStudio.slnx -c Release
+dotnet build CatgirlsStudio.slnx -c Release
 dotnet run --project tools/CatalogCheck -c Release --no-build -- --context-evidence publish/scene-252/context.json --scene-evidence publish/scene-252/fixtures --replay-plan v251-shots/plan/prepared.json
 python -B tools/CheckScene25Parity.py --cli <explorer-cli> --catalog <explorer-scene-directory> --evidence publish/scene-252/fixtures --output publish/scene-252/parity
 ```

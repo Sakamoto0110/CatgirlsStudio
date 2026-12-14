@@ -1,6 +1,6 @@
 # Product direction
 
-CatGirlStudio is a character studio and image creation pipeline. Its primary
+CatgirlsStudio is a character studio and image creation pipeline. Its primary
 focus is original adult feminine characters, including human waifus and
 cat-girls. A detailed OutfitEngine makes the wardrobe a central part of
 character design. The studio takes a character from editable prompt to

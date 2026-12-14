@@ -35,7 +35,7 @@ scene queue use the resulting scene. Every roll requires this explicit action.
 
 The request follows the Engine ABI contract in the SDK at
 `share/doc/CatgirlEngine/weighted-selection.md`. The workspace source
-is `CatgirlEngine/docs/weighted-selection.md`.
+is `CatgirlsEngine/docs/weighted-selection.md`.
 Supply `alternatives` with canonical assignments and optionally include
 `preferences` and the matching `preferenceRevision`. Alternatives must cover
 the same owner and axis slots. The request can offer scalar attributes, a

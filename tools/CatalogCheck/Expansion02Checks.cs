@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using CatgirlStudio.Core;
+using CatgirlsStudio.Core;
 
 internal static class Expansion02Checks
 {

@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using CatgirlStudio.Core;
+using CatgirlsStudio.Core;
 
 internal static class StudioDifferentialChecks
 {

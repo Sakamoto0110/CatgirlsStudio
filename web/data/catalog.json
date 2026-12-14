@@ -1,6 +1,6 @@
 {
   "notes": [
-    "Catgirl Prompt Builder catalog. Read by the web page (engine.js) and by the app (CatgirlStudio.Core).",
+    "Catgirl Prompt Builder catalog. Read by the web page (engine.js) and by the app (CatgirlsStudio.Core).",
     "A prompt starts from blocks.prompt. {{name}} resolves to: {{pose}} (the prefab's pose), a block, or a variable (the en text of the chosen option, expanded again).",
     "{{list:a,b,c}} expands each item, drops the empty ones and joins the rest as 'x, y and z'. An item can be an option field ('bottom.socks'). Text that goes into a list has no commas.",
     "{{var.field}} is another field of the option chosen for var; every option of that var must have the field.",

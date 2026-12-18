@@ -30,6 +30,11 @@ internal static class Ui
 
     static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
+    public static TextBlock RowLabel(string label) => new()
+    {
+        Text = label, Style = Style("Label"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.None
+    };
+
     public static TextBlock Text(string text, string style = "Small", Thickness? margin = null) =>
         new() { Text = text, Style = Style(style), Margin = margin ?? new Thickness(0) };
 
@@ -103,7 +108,7 @@ internal static class Ui
     public static ComboBox Combo(IEnumerable<object> items, Func<object, string> label, Func<object, string?>? group = null)
     {
         var c = new ComboBox();
-        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content"));
+        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content") { Source = c });
         ComboSearch.Fill(c, items.Select(i => (new ComboBoxItem { Content = label(i), Tag = i }, group?.Invoke(i))));
         return c;
     }
@@ -119,7 +124,7 @@ internal static class Ui
     public static ComboBox ColorCombo(IEnumerable<OptionDef> colors, bool picker = false)
     {
         var c = new ComboBox();
-        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content.Pt"));
+        c.SetBinding(FrameworkElement.ToolTipProperty, new System.Windows.Data.Binding("SelectedItem.Content.Pt") { Source = c });
         var template = Res<DataTemplate>("ColorItemTemplate");
         var list = colors.ToList();
         var group = GroupsOf(list);
@@ -221,7 +226,7 @@ internal static class Ui
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var l = Text(label, "Label");
+        var l = RowLabel(label);
         l.Margin = new Thickness(0, 8, 10, 0);
         l.ToolTip = label;
         l.VerticalAlignment = VerticalAlignment.Top;

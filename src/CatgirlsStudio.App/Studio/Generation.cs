@@ -33,7 +33,7 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
     public ImageStore Store => store;
     internal ImageUpscaling Upscaling { get; } = upscaling ?? new ImageUpscaling(store);
     internal UpscaleOptions? AutomaticUpscale { get; set; }
-    internal event Action<string>? UpscaleFailed;
+    internal event Action<StoredImage, string>? UpscaleFailed;
     internal GenerationOptions CaptureOptions(string? folder = null) =>
         new(folder ?? store.Output.Capture(), AutomaticUpscale);
 
@@ -171,7 +171,7 @@ internal sealed class Generation(IImageApi api, ImageStore store, ImageUpscaling
                 catch (Exception e) when (ImageUpscaling.CanReport(e))
                 {
                     warning = $"A ampliação automática de {image.FileName} falhou. A imagem original foi salva. {e.Message}";
-                    UpscaleFailed?.Invoke(warning);
+                    UpscaleFailed?.Invoke(image, e.Message);
                 }
             }
         }

@@ -30,7 +30,12 @@ internal sealed class PromptPanel : UserControl
     readonly TextBlock status = Ui.Text("", "Small", new Thickness(0, 0, 0, 4));
     readonly TextBlock editHint = Ui.Text("", "Small", new Thickness(0, 2, 0, 8));
     readonly TextBox edit = new() { Style = Ui.Style("Code"), IsReadOnly = false, AcceptsReturn = true, MinHeight = 90 };
-    RowDefinition? editRow;
+    readonly RowDefinition editRow;
+    readonly RowDefinition favoritesRow;
+    readonly Grid favorites;
+    readonly Button expandEdit = Ui.Button("Expandir");
+    bool expanded;
+    internal TextBlock ApplyCost { get; } = Ui.Text("", "Small", new Thickness(0, 0, 0, 4));
     readonly WrapPanel editActions = new() { Margin = new Thickness(0, 10, 0, 0) };
     readonly TextBox favName = Ui.Input("Nome da combinação");
     readonly ListBox favs = new();
@@ -106,20 +111,37 @@ internal sealed class PromptPanel : UserControl
         var editor = new DockPanel { Children = { resize, prompt } };
         DockPanel.SetDock(resize, Dock.Bottom);
         var top = Ui.Rows((head, GridLength.Auto), (tags, GridLength.Auto), (editor, star), (manualBar, GridLength.Auto), (actions, GridLength.Auto), (status, GridLength.Auto));
-        var bottom = Ui.Rows(
-            (Ui.Text("Ajuste rápido", "H2"), GridLength.Auto), (editHint, GridLength.Auto),
-            (edit, GridLength.Auto), (editActions, GridLength.Auto),
-            (Ui.Text("Favoritos", "H2", new Thickness(0, 16, 0, 0)), GridLength.Auto), (favForm, GridLength.Auto),
-            (favs, star), (favActions, GridLength.Auto));
+        expandEdit.Style = Ui.Style("Mini");
+        expandEdit.HorizontalAlignment = HorizontalAlignment.Right;
+        expandEdit.Click += (_, _) => SetEditSize(!expanded);
+        DockPanel.SetDock(expandEdit, Dock.Right);
+        var editHeader = new DockPanel { Children = { expandEdit, Ui.Text("Ajuste rápido", "H2") } };
+        favorites = Ui.Rows(
+            (Ui.Text("Favoritos", "H2", new Thickness(0, 12, 0, 0)), GridLength.Auto),
+            (favForm, GridLength.Auto), (favs, star), (favActions, GridLength.Auto));
         favs.MinHeight = 60;
-        bottom.RowDefinitions[6].MinHeight = favs.MinHeight;
-        // the edit text and the favorites list share what the lower part has
+        var bottom = Ui.Rows(
+            (editHeader, GridLength.Auto), (editHint, GridLength.Auto),
+            (edit, GridLength.Auto), (editActions, GridLength.Auto),
+            (ApplyCost, GridLength.Auto), (favorites, star));
         editRow = bottom.RowDefinitions[2];
+        favoritesRow = bottom.RowDefinitions[5];
         Content = Layout.SplitRows("promptSplit", top, bottom, defaultTop: 0.45, minTop: 304, minBottom: 408, resizeTop: resize);
 
         statusTimer.Tick += (_, _) => { status.Text = ""; statusTimer.Stop(); };
         wb.Changed += Render;
         Render();
+    }
+
+    void SetEditSize(bool large)
+    {
+        expanded = large;
+        expandEdit.Content = large ? "Reduzir" : "Expandir";
+        expandEdit.ToolTip = large ? "Voltar a mostrar os favoritos" : "Usar o espaço dos favoritos para ler o ajuste";
+        AutomationProperties.SetName(expandEdit, large ? "Reduzir ajuste rápido" : "Expandir ajuste rápido");
+        favorites.Visibility = large ? Visibility.Collapsed : Visibility.Visible;
+        favoritesRow.Height = large ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        favoritesRow.MinHeight = large ? 0 : 180;
     }
 
     void Render()
@@ -146,12 +168,11 @@ internal sealed class PromptPanel : UserControl
         // a hand edit of the request stays until the built request changes
         if (req.Text != lastBuiltEdit) { edit.Text = req.Text; lastBuiltEdit = req.Text; }
         var hasEdit = req.Text.Length > 0;
-        edit.Visibility = editActions.Visibility = hasEdit ? Visibility.Visible : Visibility.Collapsed;
-        if (editRow != null)
-        {
-            editRow.MinHeight = hasEdit ? edit.MinHeight : 0;
-            editRow.Height = hasEdit ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-        }
+        edit.Visibility = editActions.Visibility = expandEdit.Visibility = hasEdit ? Visibility.Visible : Visibility.Collapsed;
+        ApplyCost.Visibility = hasEdit && ApplyCost.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        editRow.MinHeight = hasEdit ? edit.MinHeight : 0;
+        editRow.Height = hasEdit ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        SetEditSize(hasEdit && expanded);
 
         var selected = (favs.SelectedItem as ListBoxItem)?.Tag;
         favs.Items.Clear();

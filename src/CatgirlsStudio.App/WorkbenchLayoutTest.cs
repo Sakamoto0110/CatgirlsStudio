@@ -7,6 +7,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using CatgirlsStudio.App.Views;
+using CatgirlsStudio.App.Studio;
 
 namespace CatgirlsStudio.App;
 
@@ -157,6 +158,27 @@ internal static class WorkbenchLayoutTest
             window.Bench.SetValue("eyeColor", "amber");
             window.Bench.EditPrompt("A manual prompt\nwith a second line.");
             window.Prompt.TypeEdit("A manual quick edit.");
+            var editToggle = Find<Button>(window.Prompt).Single(button => AutomationProperties.GetName(button) == "Expandir ajuste rápido");
+            var editBox = Find<TextBox>(window.Prompt).Single(box => box.Text == "A manual quick edit.");
+            Display(1920, 1080);
+            Arrange();
+            var compact = editBox.ActualHeight;
+            editBox.Select(2, 5);
+            Check(window.Prompt.ApplyCost.Text.Contains("US$") && window.Prompt.ApplyCost.Visibility == Visibility.Visible,
+                "quick edit estimate is separate from the command");
+            Snapshot("quick-edit-compact");
+            editToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Arrange();
+            Check(editBox.ActualHeight > compact + 70 && editBox.SelectionLength == 5, "quick edit expands in place without losing selection");
+            Snapshot("quick-edit-large");
+            editToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Arrange();
+            Check(Near(editBox.ActualHeight, compact) && editBox.SelectedText == "manua", "quick edit restores the original height and selection");
+            var fields = Find<ComboBox>(window.Sheet).Where(box => box.SelectedItem is ComboBoxItem).ToList();
+            Check(fields.Any(box => box.SelectedItem is ComboBoxItem { Content: string value } && value.Length > 12 && Equals(box.ToolTip, value)),
+                "selected text is available even when the combo is narrow");
+            Check(fields.Any(box => box.SelectedItem is ComboBoxItem { Content: ColorItem color } && Equals(box.ToolTip, color.Pt)),
+                "color tooltip follows the selected swatch");
             var editor = Find<TextBox>(window.Prompt).Single(box => box.Text == window.Bench.PromptText);
             editor.Select(2, 6);
             var priorWidth = cards[2].ActualWidth;
@@ -201,6 +223,52 @@ internal static class WorkbenchLayoutTest
             Check(Layout.Get("promptSplitHeight", 0, 0, 10000) > 0, "corner grip saves the chosen height");
             Reset(grip);
             Check(Near(editor.ActualHeight, originalHeight), "corner grip double-click restores the original height");
+
+            // Exercise only presentation in this fixture. No batch job is submitted.
+            window.Bench.UseBuiltPrompt();
+            var queue = window.Studio.Batch;
+            queue.Add(Enumerable.Range(1, 2).Select(n => new BatchJob
+            {
+                Axis = "repeat", Kind = "Fixture", Label = "Variação " + n,
+                Selection = window.Bench.Sel.Clone(), Prompt = window.Bench.PromptText
+            }));
+            queue.Jobs[0].State = JobState.Failed;
+            queue.Jobs[0].Error = "Falha de teste";
+            new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            try
+            {
+                queue.Jobs[1].State = JobState.Running;
+                var batch = new BatchWindow(window, window.Bench, window.Studio);
+                batch.SelectJob(queue.Jobs[0]);
+                var body = (FrameworkElement)batch.Content;
+                void ArrangeBatch()
+                {
+                    body.Measure(new Size(1190, 810));
+                    body.Arrange(new Rect(0, 0, 1190, 810));
+                    body.UpdateLayout();
+                }
+                ArrangeBatch();
+                Check(batch.RunLabel == "Recolocar na fila (1)" && Find<TextBlock>(body).Any(t => t.Text.Contains("1 falhou")) &&
+                    Find<TextBlock>(body).Any(t => t.Text.Contains("fim da fila") && t.Text.Contains("US$")),
+                    "a single failure shows requeue semantics and estimate during a running batch");
+                var expand = Find<Button>(body).Single(button => Equals(button.Content, "Expandir"));
+                var preview = Find<TextBox>(body).Single(box => box.Text == queue.Jobs[0].Prompt);
+                var previewHeight = preview.ActualHeight;
+                expand.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                ArrangeBatch();
+                Check(preview.ActualHeight > previewHeight + 100, "full batch prompt gets the tile area");
+                App.Snap(body, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "batch-expanded.png"));
+                expand.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                ArrangeBatch();
+                Check(Near(preview.ActualHeight, previewHeight), "batch restores the tile area");
+                App.Snap(body, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "batch-restored.png"));
+                batch.AllowClose();
+                batch.Close();
+            }
+            finally
+            {
+                queue.Jobs[1].State = JobState.Waiting;
+            }
         }
         catch (Exception failure) { error = failure.ToString(); }
         File.WriteAllText(path, JsonSerializer.Serialize(new { success = error is null, checks, measurements, error },

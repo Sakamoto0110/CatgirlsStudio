@@ -38,6 +38,10 @@ internal sealed class StudioPanel : UserControl
     readonly TextBlock providerNote = Ui.Text("", "Small", new Thickness(0, 6, 0, 0));
     readonly TextBlock message = Ui.Text("", "Small", new Thickness(0, 2, 0, 10));
     readonly TextBlock upscaleWarning = Ui.Text("", "Small");
+    readonly Button showDiagnostic = Ui.Button("Ver detalhes");
+    readonly TextBox diagnostic = new() { Style = Ui.Style("Code"), Height = 78, Margin = new Thickness(0, 4, 0, 0) };
+    readonly StackPanel upscaleProblem = new() { Visibility = Visibility.Collapsed };
+    readonly Dictionary<string, string> automaticFailures = new(StringComparer.OrdinalIgnoreCase);
     readonly Image picture = new() { Stretch = Stretch.Uniform };
     readonly TextBlock caption = Ui.Text("", "Small", new Thickness(0, 10, 0, 6));
     readonly WrapPanel captionActions = new();
@@ -176,9 +180,23 @@ internal sealed class StudioPanel : UserControl
         upscaleBar.Children.Add(automatic);
         upscaleBar.Children.Add(upscale);
         upscaleWarning.Foreground = Ui.Res<Brush>("Error");
-        upscaleWarning.Visibility = Visibility.Collapsed;
+        showDiagnostic.Style = Ui.Style("Mini");
+        showDiagnostic.HorizontalAlignment = HorizontalAlignment.Left;
+        showDiagnostic.Click += (_, _) =>
+        {
+            var open = diagnostic.Visibility != Visibility.Visible;
+            diagnostic.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            showDiagnostic.Content = open ? "Ocultar detalhes" : "Ver detalhes";
+        };
+        upscaleProblem.Children.Add(upscaleWarning);
+        upscaleProblem.Children.Add(showDiagnostic);
+        upscaleProblem.Children.Add(diagnostic);
         AutomationProperties.SetLiveSetting(upscaleWarning, AutomationLiveSetting.Polite);
-        gen.UpscaleFailed += ShowUpscaleWarning;
+        gen.UpscaleFailed += (image, detail) =>
+        {
+            automaticFailures[image.Path] = detail;
+            if (current?.Path == image.Path) ShowUpscaleWarning(detail, automatic: true);
+        };
 
         var thumbsScroll = new ScrollViewer { Content = thumbs, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 8, 0, 0) };
 
@@ -187,7 +205,7 @@ internal sealed class StudioPanel : UserControl
         var top = Ui.Rows(
             (Ui.Text("Geração de imagens", "H2"), GridLength.Auto), (options, GridLength.Auto), (generateRow, GridLength.Auto), (message, GridLength.Auto),
             (frame, star), (caption, GridLength.Auto), (captionActions, GridLength.Auto), (outputNotice, GridLength.Auto), (upscaleBar, GridLength.Auto),
-            (upscaleWarning, GridLength.Auto));
+            (upscaleProblem, GridLength.Auto));
         var bottom = Ui.Rows((Ui.Text("Geradas recentemente", "H2"), GridLength.Auto), (thumbsScroll, star));
         Content = Layout.SplitRows("studioSplit", top, bottom, defaultTop: 0.72, minTop: 410, minBottom: 130);
 
@@ -294,7 +312,10 @@ internal sealed class StudioPanel : UserControl
         generate.IsEnabled = !busy && generateIssue is null;
         generate.ToolTip = generateIssue;
         var apply = promptPanel.ApplyButton;
-        Ui.SetText(apply, "Aplicar nesta imagem" + EstimateSuffix(Pricing.Estimate(Quality, current?.InputSize ?? Pricing.Sizes[FormatNow], 1), hasImageInput: true));
+        var estimate = EstimateSuffix(Pricing.Estimate(Quality, current?.InputSize ?? Pricing.Sizes[FormatNow], 1));
+        promptPanel.ApplyCost.Text = estimate.Length == 0 ? "" : $"Estimativa{estimate} pela imagem ajustada, mais o custo da imagem de entrada.";
+        promptPanel.ApplyCost.Visibility = estimate.Length > 0 && apply.Visibility == Visibility.Visible &&
+            promptPanel.EditText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var editIssue = providerIssue ?? (current is null ? "Gere ou escolha uma imagem primeiro"
             : null);
         apply.IsEnabled = !busy && editIssue is null;
@@ -319,10 +340,20 @@ internal sealed class StudioPanel : UserControl
         message.Foreground = Ui.Res<Brush>(error ? "Error" : "Muted");
     }
 
-    void ShowUpscaleWarning(string text)
+    void ShowUpscaleWarning(string detail, bool automatic = false)
     {
-        upscaleWarning.Text = text;
-        upscaleWarning.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        var failed = detail.Length > 0;
+        upscaleProblem.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
+        var cause = detail.Contains("Vulkan", StringComparison.OrdinalIgnoreCase) ||
+            detail.Contains("vkCreateInstance", StringComparison.OrdinalIgnoreCase)
+            ? " Verifique o suporte a Vulkan e o driver da GPU."
+            : detail.StartsWith("Não achei o Real-ESRGAN", StringComparison.OrdinalIgnoreCase)
+                ? " O Real-ESRGAN não foi encontrado." : "";
+        var action = automatic ? "A ampliação automática" : "A ampliação";
+        upscaleWarning.Text = failed ? $"{action} falhou.{cause} A imagem original foi mantida." : "";
+        diagnostic.Text = detail.Replace(" / ", "\n").Trim();
+        diagnostic.Visibility = Visibility.Collapsed;
+        showDiagnostic.Content = "Ver detalhes";
     }
 
     UpscaleOptions SelectedUpscale() => new(scale, ttaChip.IsChecked == true);
@@ -434,11 +465,13 @@ internal sealed class StudioPanel : UserControl
         try
         {
             var dest = await gen.Upscaling.Run(original, options);
+            automaticFailures.Remove(original.Path);
             Say($"{name} pronto em {(int)(DateTime.Now - started).TotalSeconds} s: {dest}");
         }
         catch (Exception e) when (ImageUpscaling.CanReport(e))
         {
-            Say("A ampliação falhou. A imagem original foi mantida. " + e.Message, error: true);
+            Say("");
+            if (current?.Path == original.Path) ShowUpscaleWarning(e.Message);
         }
         finally
         {
@@ -516,6 +549,8 @@ internal sealed class StudioPanel : UserControl
 
     void SetCurrent(StoredImage? img)
     {
+        if (current?.Path != img?.Path)
+            ShowUpscaleWarning(img is not null && automaticFailures.TryGetValue(img.Path, out var reason) ? reason : "", automatic: true);
         current = img;
         picture.Source = img is null ? null : Png.Load(img.Path);
         caption.Text = img is null ? "" :

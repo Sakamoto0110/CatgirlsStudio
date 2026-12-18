@@ -66,9 +66,12 @@ Parent [roadmap item](ROADMAP.md#automatic-upscaling-and-gallery-workflow).
 
 Parent [roadmap item](ROADMAP.md#desktop-interface-follow-ups).
 
-- [ ] Write "1 falhou" for a single failed job in the batch summary.
-- [ ] While jobs are generating, label the retry as returning the failed jobs
+- [x] Write "1 falhou" for a single failed job in the batch summary.
+- [x] While jobs are generating, label the retry as returning the failed jobs
   to the end of the queue, show its cost beside it, and keep it secondary.
-- [ ] Add an enlarge and reduce control to the quick edit and batch prompt text.
-- [ ] Show an upscale failure beside **Ampliar** with a short explanation and
+- [x] Add an enlarge and reduce control to the quick edit and batch prompt text.
+- [x] Show an upscale failure beside **Ampliar** with a short explanation and
   the tool output on request. Clear it when another image is selected.
+- [x] Wrap field labels and show complete selected values in tooltips.
+- [x] Show OpenAI estimates beside quick edits and NPC set actions. Keep the
+  NPC and scene shortcuts disabled.

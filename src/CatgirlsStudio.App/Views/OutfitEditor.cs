@@ -135,7 +135,7 @@ internal sealed class OutfitEditor : StackPanel, ISyncView
         var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var l = Ui.Text(label, "Label");
+        var l = Ui.RowLabel(label);
         l.Margin = new Thickness(0, 8, 8, 0);
         l.ToolTip = label;
         l.VerticalAlignment = VerticalAlignment.Top;

@@ -182,6 +182,22 @@ internal static class StudioWorkflowSelfTest
         check(unsuccessful.UpscaleWarning?.Contains("imagem original foi salva") == true &&
             Complete(unsuccessful.Images.Single()) && store.UpscaledPath(unsuccessful.Images.Single(), 4, true) is null,
             "an upscaler failure warns and leaves the original intact");
+        reopened.Pick(unsuccessful.Images.Single());
+        Arrange(reopened, 440, 820);
+        var details = Controls<Button>(reopened).Single(b => Equals(b.Content, "Ver detalhes"));
+        check(Controls<TextBlock>(reopened).Any(t => t.Text.Contains("automática falhou")) &&
+            details.Parent is StackPanel { Visibility: Visibility.Visible }, "automatic failure stays with its own original");
+        details.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Arrange(reopened, 440, 820);
+        var diagnostic = Controls<TextBox>(reopened).Single(t => t.Text.Contains("Falha simulada do Real-ESRGAN"));
+        check(diagnostic.Visibility == Visibility.Visible && diagnostic.IsReadOnly, "technical details open read-only");
+        App.Snap(reopened, Evidence(report, "upscale-error.png"));
+        await reopened.Upscale();
+        check(Controls<TextBlock>(reopened).Any(t => t.Text.StartsWith("A ampliação falhou")) &&
+            diagnostic.Visibility == Visibility.Collapsed && diagnostic.Text.Contains("Falha simulada do Real-ESRGAN"),
+            "a failed manual retry shows its own summary with details closed");
+        reopened.Pick(parent);
+        check(diagnostic.Visibility == Visibility.Collapsed && diagnostic.Text == "", "changing images clears technical details");
         fail = false;
 
         var queue = reopened.Batch;
@@ -195,6 +211,11 @@ internal static class StudioWorkflowSelfTest
         queue.Add([new BatchJob
             { Axis = "repeat", Kind = "Fixture", Label = "Added while running", Selection = wb.Sel.Clone(), Prompt = "Offline batch fixture" }]);
         queue.Start(model, "medium");
+        var retry = queue.Jobs[2];
+        retry.State = JobState.Failed;
+        queue.RetryFailed(model, "medium");
+        check(retry.State == JobState.Queued && retry.QueueOrder > queue.Jobs.Last().QueueOrder &&
+            queue.Count(JobState.Running) == 2, "retry joins the end without interrupting active requests");
         Controls<CheckBox>(reopened).Single(button => button.Content as string == "Automático").IsChecked = false;
         release.SetResult();
         await Until(() => !queue.Busy);

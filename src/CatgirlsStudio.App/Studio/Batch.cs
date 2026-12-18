@@ -44,6 +44,7 @@ internal sealed class BatchJob
 
     public int Number { get; set; }
     public JobState State { get; set; }
+    internal long QueueOrder { get; set; }
     /// <summary>Model and quality, taken from the studio panel when the job is sent.</summary>
     public string? Model { get; set; }
     public string? Quality { get; set; }
@@ -82,6 +83,7 @@ internal sealed class BatchQueue(Generation gen)
     public event Action<BatchJob>? Finished;
 
     public int Count(JobState state) => jobs.Count(j => j.State == state);
+    long nextQueueOrder;
     /// <summary>Something is generating or about to.</summary>
     public bool Busy => jobs.Any(j => j.State is JobState.Queued or JobState.Running);
     /// <summary>What the API reported for this batch's images.</summary>
@@ -147,6 +149,8 @@ internal sealed class BatchQueue(Generation gen)
                 j.Error = "O modelo anterior não está disponível nesta versão.";
                 continue;
             }
+            // Retrying an early tile must not jump ahead of previously queued jobs.
+            j.QueueOrder = ++nextQueueOrder;
             j.State = JobState.Queued;
             j.Model = model;
             j.Quality = quality;
@@ -160,7 +164,7 @@ internal sealed class BatchQueue(Generation gen)
 
     void Pump()
     {
-        while (jobs.Count(j => j.State == JobState.Running) < Parallel && jobs.FirstOrDefault(j => j.State == JobState.Queued) is { } next)
+        while (jobs.Count(j => j.State == JobState.Running) < Parallel && jobs.Where(j => j.State == JobState.Queued).MinBy(j => j.QueueOrder) is { } next)
             _ = Run(next); // marks the job Running before its first await
     }
 

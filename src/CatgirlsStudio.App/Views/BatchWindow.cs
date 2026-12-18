@@ -55,7 +55,12 @@ internal sealed class BatchWindow : Window
 
     // ---- details of the selected job
     readonly TextBlock detailHint = Ui.Text("Clique numa variação para ver o prompt e o que dá para fazer com ela. Duplo clique abre a imagem pronta.", "Small");
-    readonly StackPanel detailBody = new();
+    readonly Grid detailBody;
+    readonly Button promptSize = Ui.Button("Expandir");
+    readonly TextBlock runNote = Ui.Text("", "Small", new Thickness(0, 0, 0, 8));
+    readonly Grid sheet;
+    readonly RowDefinition sheetRow, detailsRow;
+    bool expanded;
     readonly TextBlock detailTitle = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock detailState = new() { FontSize = 12.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock detailMeta = Ui.Text("", "Small", new Thickness(0, 3, 0, 0));
@@ -200,7 +205,7 @@ internal sealed class BatchWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Children = { Ui.Glyph(Ui.IconLayers, 36, "Subtle"), emptyTitle, emptyText }
         };
-        var sheet = new Grid();
+        sheet = new Grid();
         sheet.Children.Add(tilesScroll);
         sheet.Children.Add(emptyState);
 
@@ -208,7 +213,13 @@ internal sealed class BatchWindow : Window
         DockPanel.SetDock(detailState, Dock.Right);
         detailHead.Children.Add(detailState);
         detailHead.Children.Add(detailTitle);
-        foreach (var el in new UIElement[] { detailHead, detailMeta, detailError, detailPromptLabel, detailPrompt, detailActions }) detailBody.Children.Add(el);
+        promptSize.Style = Ui.Style("Mini");
+        promptSize.Click += (_, _) => { expanded = !expanded; RenderDetails(); };
+        DockPanel.SetDock(promptSize, Dock.Right);
+        var promptHeader = new DockPanel { Children = { promptSize, detailPromptLabel } };
+        detailBody = Ui.Rows((detailHead, GridLength.Auto), (detailMeta, GridLength.Auto),
+            (detailError, GridLength.Auto), (promptHeader, GridLength.Auto),
+            (detailPrompt, new GridLength(1, GridUnitType.Star)), (detailActions, GridLength.Auto));
         details = new Border
         {
             Background = Ui.Res<Brush>("Surface2"),
@@ -245,11 +256,13 @@ internal sealed class BatchWindow : Window
         Grid.SetColumn(run, 1);
         buttons.Children.Add(stop);
         buttons.Children.Add(run);
-        var footer = new StackPanel { Margin = new Thickness(0, 16, 0, 0), Children = { summary, progress, buttons } };
+        var footer = new StackPanel { Margin = new Thickness(0, 16, 0, 0), Children = { summary, progress, runNote, buttons } };
 
         var queuePanel = Ui.Rows(
             (queueHead, GridLength.Auto), (sheet, new GridLength(1, GridUnitType.Star)),
             (details, GridLength.Auto), (footer, GridLength.Auto));
+        sheetRow = queuePanel.RowDefinitions[1];
+        detailsRow = queuePanel.RowDefinitions[2];
 
         // ------------------------------------------------------------ layout
         var body = new Grid { Margin = new Thickness(26, 0, 26, 26) };
@@ -570,6 +583,14 @@ internal sealed class BatchWindow : Window
     void RenderDetails()
     {
         var j = selected;
+        if (j is null) expanded = false;
+        sheet.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        detailsRow.Height = expanded ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        // The sheet gives the prompt its space until the user returns to the tiles.
+        sheetRow.Height = expanded ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        detailPrompt.Height = expanded ? double.NaN : 72;
+        promptSize.Content = expanded ? "Reduzir" : "Expandir";
+        promptSize.ToolTip = expanded ? "Voltar à fila" : "Ler o pedido completo";
         detailHint.Visibility = j is null ? Visibility.Visible : Visibility.Collapsed;
         detailBody.Visibility = j is null ? Visibility.Collapsed : Visibility.Visible;
         if (j is null) return;
@@ -581,8 +602,8 @@ internal sealed class BatchWindow : Window
         detailError.Text = j.Error ?? j.UpscaleWarning ?? "";
         detailError.Visibility = detailError.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // an edit request opens with the same "keep everything else" lines; what it changes comes first here
-        var shown = j.IsEdit ? string.Join("\n", j.Prompt.Split('\n').Where(l => l.StartsWith("- "))) : j.Prompt;
-        detailPromptLabel.Text = j.IsEdit ? "O ajuste muda só isto (o pedido inteiro está na dica)" : "Prompt" + (j.HandEdited ? "  ·  editado à mão" : "");
+        var shown = j.IsEdit && !expanded ? string.Join("\n", j.Prompt.Split('\n').Where(l => l.StartsWith("- "))) : j.Prompt;
+        detailPromptLabel.Text = j.IsEdit ? (expanded ? "Pedido de ajuste completo" : "Alterações solicitadas") : "Prompt" + (j.HandEdited ? "  ·  editado à mão" : "");
         if (detailPrompt.Text != shown) detailPrompt.Text = shown;
         detailPrompt.ToolTip = j.IsEdit ? j.Prompt : null;
 
@@ -601,8 +622,9 @@ internal sealed class BatchWindow : Window
                 Offer(Ui.IconFolder, "Mostrar na pasta", () => Process.Start("explorer.exe", $"/select,\"{j.Image!.Path}\""));
                 break;
             case JobState.Failed:
-                Offer(Ui.IconRetry, "Tentar de novo" + (studio.JobIssue(j, retry: true) is null ? studio.EstimateSuffix([j]) : ""),
-                    () => Retry(j), primary: true);
+                Offer(Ui.IconRetry, (queue.Busy ? "Recolocar na fila" : "Tentar de novo") +
+                    (studio.JobIssue(j, retry: true) is null ? studio.EstimateSuffix([j]) : ""),
+                    () => Retry(j), primary: !queue.Busy);
                 Offer(Ui.IconClose, "Tirar da fila", () => queue.Remove(j));
                 break;
             case JobState.Waiting or JobState.Queued:
@@ -621,6 +643,7 @@ internal sealed class BatchWindow : Window
         var settings = studio.SettingsSummary;
         var spent = queue.Spent > 0 ? $"  ·  gasto {Pricing.Money(queue.Spent, fake)}" : "";
 
+        var failureCount = failed switch { 0 => "", 1 => "  ·  1 falhou", _ => $"  ·  {failed} falharam" };
         if (total == 0)
         {
             sumTitle.Text = "Nada na fila";
@@ -628,12 +651,12 @@ internal sealed class BatchWindow : Window
         }
         else if (queue.Busy)
         {
-            sumTitle.Text = $"{done} de {total} prontas" + (failed > 0 ? $"  ·  {failed} falharam" : "") + spent;
+            sumTitle.Text = $"{done} de {total} prontas" + failureCount + spent;
             sumInfo.Text = $"gerando {running}" + (queued > 0 ? $", {queued} na fila" : "") + $"  ·  {settings}";
         }
         else
         {
-            sumTitle.Text = (total == 1 ? "1 imagem" : $"{total} imagens") + (done > 0 ? $"  ·  {done} prontas" : "") + (failed > 0 ? $"  ·  {failed} falharam" : "") + spent;
+            sumTitle.Text = (total == 1 ? "1 imagem" : $"{total} imagens") + (done > 0 ? $"  ·  {done} prontas" : "") + failureCount + spent;
             sumInfo.Text = settings;
         }
         sumTitle.ToolTip = sumTitle.Text;
@@ -645,6 +668,8 @@ internal sealed class BatchWindow : Window
         progressFailed.Width = total == 0 ? 0 : progress.ActualWidth * failed / total;
 
         stop.Visibility = queued > 0 ? Visibility.Visible : Visibility.Collapsed;
+        run.Style = Ui.Style("Primary");
+        runNote.Visibility = Visibility.Collapsed;
         var toSend = jobs.Where(j => j.State == JobState.Waiting).ToList();
         if (toSend.Count > 0)
         {
@@ -667,9 +692,16 @@ internal sealed class BatchWindow : Window
         {
             var retryable = jobs.Where(j => j.State == JobState.Failed && studio.JobIssue(j, retry: true) is null).ToHashSet();
             var cost = studio.EstimateSuffix(retryable);
-            Ui.SetText(run, retryable.Count > 0 ? $"Tentar de novo ({retryable.Count})" + cost : "Tentar de novo");
+            var requeue = queue.Busy && retryable.Count > 0;
+            if (requeue) run.Style = Ui.Style("Soft");
+            Ui.SetText(run, retryable.Count == 0 ? "Tentar de novo" :
+                (requeue ? "Recolocar na fila" : "Tentar de novo") + $" ({retryable.Count})");
+            runNote.Text = (requeue
+                ? "As novas tentativas vão para o fim da fila. As imagens em andamento continuam."
+                : "Só as imagens com falha serão reenviadas.") + cost;
+            runNote.Visibility = retryable.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             run.IsEnabled = retryable.Count > 0;
-            run.ToolTip = retryable.Count > 0 ? "Repete as falhas compatíveis com o provedor selecionado."
+            run.ToolTip = retryable.Count > 0 ? runNote.Text
                 : studio.JobIssue(jobs.First(j => j.State == JobState.Failed), retry: true);
             ToolTipService.SetShowOnDisabled(run, true);
             runAction = () => queue.RetryFailed(studio.Model, studio.Quality, retryable.Contains);

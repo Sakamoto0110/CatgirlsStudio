@@ -78,7 +78,7 @@ internal sealed class NpcWindow : Window
     string chipsKey = "";
 
     // ---- sending (pinned under the left card)
-    readonly TextBlock runInfo = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) };
+    readonly TextBlock runInfo = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
     readonly Button run, stop;
     Action? runAction;
 
@@ -760,7 +760,8 @@ internal sealed class NpcWindow : Window
             var cost = studio.EstimateSuffix(waiting);
             var issue = waiting.Select(j => studio.JobIssue(j)).FirstOrDefault(reason => reason is not null);
             runInfo.Text = (waiting.Count == 1 ? "1 imagem na fila" : $"{waiting.Count} imagens na fila") + spentText + "  ·  " + settings;
-            Ui.SetText(run, (waiting.Count == 1 ? "Gerar 1 imagem" : $"Gerar {waiting.Count} imagens") + cost);
+            if (cost.Length > 0) runInfo.Text += "\nEstimativa" + cost;
+            Ui.SetText(run, waiting.Count == 1 ? "Gerar 1 imagem" : $"Gerar {waiting.Count} imagens");
             run.IsEnabled = issue is null;
             run.ToolTip = issue ?? $"Envia {waiting.Count} pedido(s) para {settings}.";
             runAction = () =>
@@ -776,7 +777,8 @@ internal sealed class NpcWindow : Window
             var retryable = failed.Where(j => studio.JobIssue(j, retry: true) is null).ToHashSet();
             var cost = studio.EstimateSuffix(retryable);
             runInfo.Text = (failed.Count == 1 ? "1 falhou" : $"{failed.Count} falharam") + spentText + "  ·  " + settings;
-            Ui.SetText(run, retryable.Count > 0 ? $"Tentar de novo ({retryable.Count})" + cost : "Tentar de novo");
+            if (cost.Length > 0) runInfo.Text += "\nEstimativa para repetir" + cost;
+            Ui.SetText(run, retryable.Count > 0 ? $"Tentar de novo ({retryable.Count})" : "Tentar de novo");
             run.IsEnabled = retryable.Count > 0;
             run.ToolTip = retryable.Count > 0 ? "Repete as falhas compatíveis com o provedor selecionado."
                 : studio.JobIssue(failed[0], retry: true);

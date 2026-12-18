@@ -65,15 +65,18 @@ Implemented and validated offline in the expansion 2.5 worktree.
 
 ### Desktop interface follow-ups
 
-Planned from the 2026-12-02 interface review. The local branch
-`fix/ui-ux-prints` (`8d29f39`) holds an earlier version for the views that
-expansion 2.5 replaced. Use it as a reference, not as a patch.
+The WPF workbench now includes the desktop changes from the 2026-12-02
+review, adapted from `archive/fix-ui-ux-prints-20261218` (`8d29f39`).
 
-- Agree in number for a single failed batch job, and say what a retry does
-  while other jobs are still generating.
-- Let the quick edit and batch prompt text grow to be read whole.
-- Explain an upscale failure beside **Ampliar**, with the tool output on
-  request. See the [tasks](TODO.md#desktop-interface-follow-ups).
+- Long field labels wrap. Hover over a selection to see the full name.
+- Expand a quick edit or a batch prompt in place. Reducing it restores the
+  favorites or the job tiles. OpenAI estimates appear next to the actions.
+- Retrying a failed job during generation puts it behind the waiting jobs.
+  The summary distinguishes one failure from multiple failures.
+- Upscale failures appear beside **Ampliar** with optional technical details.
+  Switching images clears the previous diagnostic.
+- The NPC set estimate appears beside **Gerar**. The NPC and scene shortcuts
+  remain disabled. See the [completed tasks](TODO.md#desktop-interface-follow-ups).
 
 This is the intended division of responsibilities for CatgirlsStudio.
 
@@ -162,8 +165,6 @@ disabled, and their code and tests remain. The following work waits until the
 freeze is lifted.
 
 - NPC consistency with live images, in the next section.
-- Show the whole cost of an NPC set beside **Gerar** rather than inside it,
-  as on `fix/ui-ux-prints`.
 - Check the 2.5.2 scene composition against fresh provider images, including
   the C07 and C10 regressions and the morphology pairs. See the
   [offline checks](docs/scene-2.5.2.md#offline-checks-and-evidence).

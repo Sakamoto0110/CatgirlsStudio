@@ -69,7 +69,7 @@ internal static class Layout
 
     /// <summary>Two rows sharing the height in a proportion the user drags; returns the ratio of
     /// the top one when asked to save.</summary>
-    public static ScrollViewer SplitRows(string key, UIElement top, UIElement bottom, double defaultTop, double minTop, double minBottom,
+    public static ScrollViewer SplitRows(string key, Grid top, Grid bottom, double defaultTop, double minTop, double minBottom,
         Thumb? resizeTop = null)
     {
         var grid = new Grid();
@@ -83,12 +83,17 @@ internal static class Layout
         var heightKey = key + "Height";
         double preferredHeight = resizeTop is null ? 0 : Get(heightKey, 0, 0, double.MaxValue);
         var scroll = new ScrollViewer { Content = grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        double TopLimit() => Math.Max(minTop, scroll.ActualHeight - gap - 32);
+        // Let wrapped actions and diagnostics take space in the outer scroll area.
+        static double RequiredHeight(Grid panel) => panel.RowDefinitions.Sum(row =>
+            row.Height.IsAuto ? row.ActualHeight : row.MinHeight);
+        double TopLimit() => Math.Max(a.MinHeight, scroll.ActualHeight - gap - 32);
         void FitHeight()
         {
-            double topHeight = preferredHeight == 0 ? minTop : Math.Clamp(preferredHeight, minTop, TopLimit());
+            a.MinHeight = Math.Max(minTop, RequiredHeight(top));
+            b.MinHeight = Math.Max(minBottom, RequiredHeight(bottom));
+            double topHeight = preferredHeight == 0 ? a.MinHeight : Math.Clamp(preferredHeight, a.MinHeight, TopLimit());
             if (preferredHeight > 0) a.Height = new GridLength(topHeight);
-            grid.Height = Math.Max(topHeight + gap + minBottom, scroll.ActualHeight);
+            grid.Height = Math.Max(topHeight + gap + b.MinHeight, scroll.ActualHeight);
         }
         void RestoreRatio(double topRatio)
         {
@@ -159,6 +164,9 @@ internal static class Layout
         grid.Children.Add(splitter);
         grid.Children.Add(bottom);
         FitHeight();
+        foreach (var panel in new[] { top, bottom })
+            foreach (FrameworkElement child in panel.Children)
+                child.SizeChanged += (_, _) => FitHeight();
         scroll.SizeChanged += (_, _) => FitHeight();
         return scroll;
     }

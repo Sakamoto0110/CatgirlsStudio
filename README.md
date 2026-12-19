@@ -259,13 +259,20 @@ Get-Content (Join-Path $smoke 'report.txt')
 | `--screenshot FILE.png` | Capture the app window and exit. |
 | `--fake --selftest FILE` | Exercise the main desktop workflow and write a report. |
 
-## Releases
+## Windows CI and release packages
 
-GitHub Actions builds the Windows app and checks the catalogs for pushes to
-`main` and pull requests. A successful run provides the two smaller Windows
-x64 packages. Push a version tag such as `v0.1.0-preview.3` to also build the
-complete package and publish all three with their checksums as a GitHub
-Release. Tags with a suffix create prereleases.
+GitHub Actions builds pushes to `main` and pull requests from this repository's
+`deploy/*` branches into `main`. The job verifies the checked-out commit, pins
+the downloaded Engine input by SHA-256, builds Studio with a stable .NET 10 SDK
+and validates the catalogs. The `CatgirlsStudio-win-x64` artifact contains the
+framework-dependent and self-contained ZIPs, SHA-256 sidecars and
+`provenance.json` with the source commit, run identity, input and package digests.
+
+To prepare a versioned package, run **Windows CI** manually on `main` with
+`release_version` such as `0.1.0-preview.3`. Leave it empty for a CI version.
+Select `complete` to include a third ZIP with Real-ESRGAN. This workflow does
+not publish releases or run on pushed tags. Release publication is a separate
+operation.
 
 The bundled Neko app icon comes from the project's shared vD-Resources asset
 collection.
